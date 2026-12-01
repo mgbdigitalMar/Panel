@@ -63,7 +63,7 @@ export async function runTimeTrackingTests() {
 
   const now = new Date(at(D, '10:00'));
   assert('Sin fichajes hoy: solo se puede fichar la entrada', JSON.stringify(clockState([], now).allowed) === '["in"]' && clockState([], now).state === 'off');
-  assert('Trabajando: descanso o salida', JSON.stringify(clockState([e('in', D, '08:00')], now).allowed) === '["break_start","out"]');
+  assert('Trabajando: descanso, parada o salida', JSON.stringify(clockState([e('in', D, '08:00')], now).allowed) === '["break_start","stop_start","out"]');
   assert('En descanso: volver o salir', clockState([e('in', D, '08:00'), e('break_start', D, '09:30')], now).state === 'break');
   assert('Tras la salida: jornada terminada, se puede volver a entrar', clockState([e('in', D, '08:00'), e('out', D, '09:00')], now).state === 'done');
   assert('Una jornada abierta ayer no cuenta como abierta hoy', clockState([e('in', '2026-11-22', '08:00')], now).state === 'off');
@@ -86,7 +86,7 @@ export async function runTimeTrackingTests() {
 
   assert('Formato de horas', formatMinutes(465) === '7 h 45 min' && formatMinutes(-30) === '−30 min' && formatMinutes(60, { signed: true }) === '+1 h' && formatClock(-75) === '-1:15');
   const rows = timeReportRows(r.days.filter((d) => !d.future), 'Ana');
-  assert('Informe: una fila por día con entrada, salida y estado', rows[0][0] === 'Ana' && rows[0][1] === '23/11/2026' && rows[0][2] === '08:00' && rows.some((x) => x[8] === 'Sin fichar'));
+  assert('Informe: una fila por día con entrada, salida y estado', rows[0][0] === 'Ana' && rows[0][1] === '23/11/2026' && rows[0][2] === '08:00' && rows.some((x) => x[9] === 'Sin fichar'));
 
   // 5. Base de datos (cliente simulado)
   function fake({ pages = [], rpc = { data: null, error: null } } = {}, calls = []) {

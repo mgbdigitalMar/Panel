@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { PenLine } from 'lucide-react';
 import { Button } from '../../components/ui';
 import {
-  CLOCK_KINDS, WEEKDAYS, summarizeRange, formatMinutes, madridDayKey, madridTime, weekStart, addDays,
+  CLOCK_KINDS, STOP_TYPES, WEEKDAYS, summarizeRange, formatMinutes, madridDayKey, madridTime, weekStart, addDays,
 } from '../../../shared/services/timeTracking.js';
 import styles from './Fichaje.module.scss';
 
@@ -39,7 +39,7 @@ export default function TodayCard({ entries, schedule, daysOff, onCorrect }) {
               <time dateTime={e.at}>{madridTime(e.at)}</time>
               <i aria-hidden="true" />
               <span>
-                {CLOCK_KINDS[e.kind]?.label}
+                {CLOCK_KINDS[e.kind]?.label}{e.stopType ? ` · ${STOP_TYPES[e.stopType]?.short}` : ''}
                 <small>{e.voided ? 'anulado por una corrección' : SOURCE[e.source] || e.source}{e.note ? ` · ${e.note}` : ''}</small>
               </span>
             </li>

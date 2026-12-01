@@ -3,10 +3,11 @@
 // schedule, and corrections. The server sets every time (shared/services/timeTracking.js).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, View } from 'react-native';
-import { LogIn, LogOut, Coffee, Play, PenLine, Check, X, Undo2, Clock, ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { LogIn, LogOut, Coffee, Play, PenLine, Check, X, Undo2, Clock, ChevronLeft, ChevronRight, PauseCircle, RotateCcw, PiggyBank } from 'lucide-react-native';
 import { toUserMessage } from '@shared/utils/errors.js';
 import {
-  CLOCK_KINDS, CLOCK_STATES, CORRECTION_KINDS, CORRECTION_STATUS, FALLBACK_SCHEDULE,
+  CLOCK_KINDS, CLOCK_STATES, CORRECTION_KINDS, CORRECTION_STATUS, FALLBACK_SCHEDULE, STOP_TYPES, stopError,
+  bankOvertime, bankedOvertimeDays,
   clockEvent, clockState, summarizeDay, summarizeRange, expectedMinutes, resolveSchedule,
   fetchTimeEntries, fetchTimeCorrections, fetchWorkSchedules, requestTimeCorrection, reviewTimeCorrection, cancelTimeCorrection,
   formatMinutes, madridDayKey, madridTime, madridInstant, monthStart, monthEnd, addDays, weekStart,
@@ -28,7 +29,7 @@ import { T } from '../components/common/Text';
 import { Banner, ChipRail, EmptyState, Loading, ProgressBar, SectionHead, Sheet } from '../components/common/UI';
 import { BRAND } from '../theme/tokens';
 
-const ICONS = { in: LogIn, break_start: Coffee, break_end: Play, out: LogOut };
+const ICONS = { in: LogIn, break_start: Coffee, break_end: Play, stop_start: PauseCircle, stop_end: RotateCcw, out: LogOut };
 const TONE = { warning: 'amber', success: 'green', danger: 'rose', neutral: 'neutral', accent: 'accent' };
 const monthTitle = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const dayTitle = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -58,7 +59,7 @@ function ClockPanel({ entries, schedule, onClock, busy, error, unavailable }) {
           {now.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', weekday: 'long', day: 'numeric', month: 'long' })}
         </T>
         <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 28, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.14)' }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: status.state === 'working' ? '#34D399' : status.state === 'break' ? '#FBBF24' : status.state === 'done' ? '#B7C8FF' : '#CBD2DF' }} />
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: status.state === 'working' ? '#34D399' : status.state === 'break' ? '#FBBF24' : status.state === 'stop' ? '#C4B5FD' : status.state === 'done' ? '#B7C8FF' : '#CBD2DF' }} />
           <T size={12.5} weight="bold" color={ON_BRAND.text}>{CLOCK_STATES[status.state].label}</T>
         </View>
       </View>
@@ -73,6 +74,7 @@ function ClockPanel({ entries, schedule, onClock, busy, error, unavailable }) {
           ['Entrada', status.firstIn ? madridTime(status.firstIn.at) : '—'],
           ['Trabajado', formatMinutes(day.workedMinutes)],
           ['Descansos', formatMinutes(day.breakMinutes)],
+          ...(day.stopMinutes > 0 || status.state === 'stop' ? [['Paradas', formatMinutes(day.stopMinutes)]] : []),
         ].map(([label, value]) => (
           <View key={label} style={{ flex: 1, padding: 10, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.1)', gap: 2 }}>
             <T size={11.5} weight="semibold" color={ON_BRAND.text2}>{label}</T>
@@ -81,7 +83,15 @@ function ClockPanel({ entries, schedule, onClock, busy, error, unavailable }) {
         ))}
       </View>
 
-      {expected > 0 ? (
+      {status.state === 'stop' ? (
+        <View accessibilityLiveRegion="polite" style={{ gap: 3, padding: 12, borderRadius: 16, backgroundColor: 'rgba(196,181,253,0.18)', borderWidth: 1, borderColor: 'rgba(196,181,253,0.4)' }}>
+          <T size={15} weight="bold" color={ON_BRAND.text}>Parada desde las {madridTime(status.since)} · {formatMinutes(Math.max(0, Math.floor((now - new Date(status.since)) / 60000)))}</T>
+          <T size={13} color={ON_BRAND.text2}>{STOP_TYPES[status.stopType]?.label || 'Parada'}{status.reason ? ` · ${status.reason}` : ''}</T>
+          <T size={13} color={ON_BRAND.text2}>{status.stopType === 'personal' ? 'Al volver, este tiempo se anotará en Tiempo a compensar como horas que debes.' : 'Cuenta como tiempo trabajado.'}</T>
+        </View>
+      ) : null}
+
+      {expected > 0 && status.state !== 'stop' ? (
         <View style={{ gap: 6 }}>
           <ProgressBar value={pct} color="#FFFFFF" track="rgba(255,255,255,0.18)" height={8} accessibilityLabel="Jornada de hoy" />
           <T size={12.5} color={ON_BRAND.text2}>
@@ -202,11 +212,46 @@ function CorrectionSheet({ visible, onClose, dayKey, employeeId, isAdmin, onDone
   );
 }
 
+/** Start a stop (parada): personal (taken off Tiempo a compensar) or for work (counted as worked), with its reason. */
+function StopSheet({ visible, onClose, onStart, busy }) {
+  const { colors } = useTheme();
+  const [type, setType] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { if (visible) { setType(''); setReason(''); setError(''); } }, [visible]);
+
+  const submit = async () => {
+    const problem = stopError(type, reason);
+    if (problem) { setError(problem); return; }
+    if (await onStart(type, reason.trim())) onClose();
+  };
+
+  return (
+    <Sheet visible={visible} onClose={busy ? () => {} : onClose} title="Hacer una parada"
+      footer={<GlassButton title="Empezar la parada" icon={PauseCircle} size="lg" loading={busy} onPress={submit} />}>
+      <View style={{ gap: 12 }} accessibilityRole="radiogroup">
+        <T size={13} weight="medium">¿Por qué paras?</T>
+        {Object.entries(STOP_TYPES).map(([value, t]) => (
+          <HapticPressable key={value} haptic="selection" onPress={() => { setType(value); setError(''); }}
+            accessibilityRole="radio" accessibilityState={{ checked: type === value }} accessibilityLabel={`${t.label}. ${t.effect}`}
+            style={{ padding: 14, gap: 3, borderRadius: 18, borderWidth: 1.5, borderColor: type === value ? colors.accent : colors.glassBorder, backgroundColor: type === value ? colors.accentSoft : 'transparent' }}>
+            <T size={15.5} weight="semibold">{t.label}</T>
+            <T size={13} color={colors.text2}>{t.effect}</T>
+          </HapticPressable>
+        ))}
+        <GlassInput label="Motivo" value={reason} onChangeText={(v) => { setReason(v); setError(''); }} required maxLength={300}
+          placeholder={type === 'work' ? 'Por ejemplo: llevar documentación al cliente' : 'Por ejemplo: cita médica'} />
+        {error ? <T size={13.5} weight="semibold" color={colors.dangerFg} accessibilityRole="alert">{error}</T> : null}
+      </View>
+    </Sheet>
+  );
+}
+
 export default function FichajeScreen() {
   const { colors } = useTheme();
   const toast = useToast();
   const { user, employees = [] } = useAuth();
-  const { personalDays = [] } = useData();
+  const { personalDays = [], hourCompensations = [] } = useData();
   const isAdmin = user?.role === 'admin';
   const today = madridDayKey();
 
@@ -223,6 +268,8 @@ export default function FichajeScreen() {
   const [rejecting, setRejecting] = useState(null);
   const [rejectNote, setRejectNote] = useState('');
   const [reviewBusy, setReviewBusy] = useState(null);
+  const [stopOpen, setStopOpen] = useState(false);
+  const [banking, setBanking] = useState(null);
 
   const loadRecent = useCallback(async () => {
     if (!user?.id) return;
@@ -262,21 +309,37 @@ export default function FichajeScreen() {
   const shown = days.filter((d) => !d.future && (d.events.length || d.expectedMinutes)).reverse();
   const todays = recent.rows.filter((e) => madridDayKey(e.at) === today).sort((a, b) => new Date(a.at) - new Date(b.at));
 
-  const onClock = async (kind) => {
-    if (busy) return;
+  const record = async (kind, opts = {}) => {
+    if (busy) return false;
     setBusy(kind);
     setClockError('');
-    const res = await clockEvent(supabase, kind, { source: 'app' });
+    const res = await clockEvent(supabase, kind, { source: 'app', ...opts });
     setBusy(null);
     if (res.error) {
       setClockError(toUserMessage(res.error));
       toast.error(toUserMessage(res.error));
       loadRecent();
-      return;
+      return false;
     }
-    toast.success(`${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}`);
+    toast.success(`${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}`,
+      res.entry.hourCompensationId != null ? 'La parada se ha anotado en Tiempo a compensar.' : undefined);
     setRecent((p) => ({ ...p, rows: [...p.rows, res.entry], state: 'ready' }));
     if (month === monthStart(today)) loadMonth();
+    return true;
+  };
+  // A stop asks first why (StopSheet); everything else is recorded at once
+  const onClock = (kind) => (kind === 'stop_start' ? setStopOpen(true) : record(kind));
+
+  // A closed day's overtime goes to the hours bank, pending RR. HH. (the server works out the minutes)
+  const banked = useMemo(() => bankedOvertimeDays(hourCompensations, user?.id), [hourCompensations, user?.id]);
+  const bankable = days.filter((d) => d.counts && !d.open && !d.incomplete && d.diffMinutes > 0 && !banked.has(d.dayKey));
+  const bank = async (dayKey) => {
+    if (banking) return;
+    setBanking(dayKey);
+    const res = await bankOvertime(supabase, dayKey);
+    setBanking(null);
+    if (res.error) toast.error(toUserMessage(res.error));
+    else toast.success(`${formatMinutes(Math.round(res.hours * 60))} enviadas a tu bolsa`, 'RR. HH. las aprobará.');
   };
 
   const afterCorrection = (msg) => { toast.success(msg); loadRecent(); loadMonth(); loadCorrections(); };
@@ -380,6 +443,25 @@ export default function FichajeScreen() {
         </>
       )}
 
+      {bankable.length ? (
+        <>
+          <SectionHead title="Horas extra para tu bolsa" icon={PiggyBank} count={bankable.length} />
+          <GlassCard padding={0}>
+            {bankable.map((d, i) => (
+              <View key={d.dayKey} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.divider }}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T size={14.5} weight="semibold" style={{ textTransform: 'capitalize' }}>{dayTitle(d.dayKey)}</T>
+                  <T size={12.5} color={colors.text3}>{formatMinutes(d.diffMinutes, { signed: true })} sobre tu horario</T>
+                </View>
+                <GlassButton title="A la bolsa" icon={PiggyBank} size="sm" variant="success" loading={banking === d.dayKey}
+                  accessibilityLabel={`Pasar ${formatMinutes(d.diffMinutes)} del ${dayTitle(d.dayKey)} a tu bolsa de Tiempo a compensar`}
+                  onPress={() => bank(d.dayKey)} />
+              </View>
+            ))}
+          </GlassCard>
+        </>
+      ) : null}
+
       {isAdmin && pending.length ? (
         <>
           <SectionHead title="Correcciones del equipo" count={pending.length} />
@@ -424,6 +506,9 @@ export default function FichajeScreen() {
       <T size={12} color={colors.text3}>
         Registro diario de jornada (art. 34.9 ET). La hora la pone el servidor; los registros se conservan cuatro años y una corrección deja constancia del original.
       </T>
+
+      <StopSheet visible={stopOpen} onClose={() => setStopOpen(false)} busy={busy === 'stop_start'}
+        onStart={(type, reason) => record('stop_start', { stopType: type, note: reason })} />
 
       <CorrectionSheet visible={!!sheet} onClose={() => setSheet(null)} dayKey={sheet?.dayKey} employeeId={user?.id} isAdmin={isAdmin} onDone={afterCorrection} />
 

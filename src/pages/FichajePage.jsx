@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Clock, UsersRound, CalendarClock, PenLine, ChevronLeft } from 'lucide-react';
-import { useAuth, useNotifs, usePersonalDays } from '../context';
+import { useAuth, useNotifs, usePersonalDays, useHours } from '../context';
 import { Button } from '../components/ui';
 import { DeskHeader } from '../components/Desk';
 import { Masthead, TabStrip, TouchButton, useTouch } from '../components/Touch';
@@ -11,7 +11,7 @@ import { haptic } from '../utils/haptics';
 import { supabase } from '../utils/supabase';
 import {
   CLOCK_KINDS, FALLBACK_SCHEDULE, clockEvent, fetchTimeEntries, fetchTimeCorrections, fetchWorkSchedules,
-  reviewTimeCorrection, cancelTimeCorrection, resolveSchedule, madridDayKey, madridTime, monthStart, monthEnd, weekStart,
+  reviewTimeCorrection, cancelTimeCorrection, resolveSchedule, bankOvertime, bankedOvertimeDays, formatMinutes, STOP_TYPES, madridDayKey, madridTime, monthStart, monthEnd, weekStart,
 } from '../../shared/services/timeTracking.js';
 import { toUserMessage } from '../../shared/utils/errors.js';
 import ClockCard from './fichaje/ClockCard';
@@ -38,6 +38,7 @@ const VIEWS = [
 export default function FichajePage() {
   const { user, employees = [], refreshEmployees } = useAuth();
   const { personalDays = [] } = usePersonalDays() || {};
+  const { hourCompensations = [] } = useHours() || {};
   const { announce } = useNotifs();
   const touch = useTouch();
   const isAdmin = user?.role === 'admin';
@@ -115,11 +116,11 @@ export default function FichajePage() {
   const myDaysOff = useMemo(() => daysOffOf(personalDays, user?.id), [personalDays, user?.id]);
   const subjectDaysOff = useMemo(() => daysOffOf(personalDays, subject?.id), [personalDays, subject?.id]);
 
-  const onClock = async (kind, note) => {
+  const onClock = async (kind, note, stopType) => {
     if (busy) return null;
     setBusy(kind);
     setClockError('');
-    const res = await clockEvent(supabase, kind, { source: 'web', note });
+    const res = await clockEvent(supabase, kind, { source: 'web', note, stopType });
     setBusy(null);
     if (res.error) {
       haptic('error');
@@ -128,7 +129,11 @@ export default function FichajePage() {
       return null;
     }
     haptic('success');
-    announce('✅', `${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}.`);
+    announce('✅', res.entry.hourCompensationId != null
+      ? `${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}. La parada se ha anotado en Tiempo a compensar.`
+      : kind === 'stop_start'
+        ? `Parada iniciada a las ${madridTime(res.entry.at)} (${STOP_TYPES[stopType]?.label.toLocaleLowerCase('es')}).`
+        : `${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}.`);
     setRecent((prev) => ({ ...prev, rows: [...prev.rows, res.entry], state: 'ready' }));
     if (!person && month === monthStart(today)) loadMonth();
     return res.entry;
@@ -151,6 +156,19 @@ export default function FichajePage() {
     if (res.error) { announce('❌', toUserMessage(res.error), 7000); return; }
     announce('↩️', 'Corrección cancelada.');
     loadCorrections();
+  };
+
+  // A closed day's overtime goes to the hours bank (Tiempo a compensar), pending RR. HH.
+  const banked = useMemo(() => bankedOvertimeDays(hourCompensations, user?.id), [hourCompensations, user?.id]);
+  const [banking, setBanking] = useState(null);
+  const onBank = async (dayKey) => {
+    if (banking) return;
+    setBanking(dayKey);
+    const res = await bankOvertime(supabase, dayKey);
+    setBanking(null);
+    if (res.error) { haptic('error'); announce('❌', toUserMessage(res.error), 7000); return; }
+    haptic('success');
+    announce('🏦', `${formatMinutes(Math.round(res.hours * 60))} enviadas a tu bolsa de Tiempo a compensar. RR. HH. las aprobará.`);
   };
 
   const afterCorrection = (msg) => {
@@ -195,7 +213,8 @@ export default function FichajePage() {
       </div>
       <MonthHistory touch={touch} month={month} setMonth={setMonth} entries={monthData.rows} state={monthData.state} onRetry={loadMonth}
         schedule={mySchedule} daysOff={myDaysOff} personName={user?.name}
-        onCorrect={(dayKey) => setCorrecting({ dayKey, employeeId: user.id })} correctLabel="Solicitar corrección" />
+        onCorrect={(dayKey) => setCorrecting({ dayKey, employeeId: user.id })} correctLabel="Solicitar corrección"
+        onBank={onBank} bankedDays={banked} banking={banking} />
       <CorrectionsList touch={touch} title="Tus correcciones" rows={corrections.rows} state={corrections.state} onRetry={loadCorrections}
         onCancel={onCancel} busyId={reviewBusy}
         emptyText="Si olvidas fichar o fichas a una hora equivocada, pide aquí la corrección: RR. HH. la revisará." />

@@ -57,6 +57,14 @@ Migraciones (aplicar en orden, primero en staging, y publicar a la vez la web y 
 
 3. `supabase/migrations/20261124120000_time_tracking.sql`: **fichaje** (registro diario de jornada, art. 34.9 ET). Entrada, descansos y salida con la hora del servidor (`clock_event`), que también comprueba el orden. Nadie puede editar ni borrar un fichaje: un olvido o un error se corrige con una solicitud (`request_time_correction`) que RR. HH. aprueba; la corrección añade un fichaje nuevo y deja el original anulado, no borrado. Incluye horarios (`work_schedules`, con «Jornada general»: L-J 08:00-17:00 con 1 h de pausa y V 08:00-14:30, **a revisar por RR. HH.**). Una ficha con fichajes ya no se puede eliminar, porque hay que conservarlos cuatro años.
 
+4. `supabase/migrations/20261201120000_clock_stops.sql`: **paradas justificadas**. Además del descanso, se puede parar por cualquier motivo, siempre con motivo y tipo:
+   - **Asunto personal:** no es tiempo trabajado. Al volver, el servidor anota la duración en Tiempo a compensar como horas que se deben (resta).
+   - **Por trabajo:** cuenta como tiempo trabajado y no resta.
+
+   Las horas extra de un día cerrado se pueden pasar a la bolsa (suman cuando RR. HH. las aprueba); el servidor calcula la cifra y no deja pasarlas dos veces. Las horas anotadas por una parada solo cambian corrigiendo el fichaje.
+
+5. `supabase/migrations/20261201130000_personal_schedules.sql`: **horario de cada persona**. En Fichaje → Horarios, RR. HH. cambia la hora de entrada, salida y pausa de cada día solo para un empleado, sin tocar los horarios compartidos. «Volver al general» lo deshace.
+
 Fichaje en la web: `/fichaje` (menú lateral, Inicio, «Más» en el móvil y atajo G F). RR. HH. tiene además las vistas Equipo (quién trabaja, quién no ha fichado, incidencias, correcciones e informe mensual en CSV) y Horarios. En la app: botón «Fichaje» en la tarjeta «Tu jornada» de Inicio y el enlace `margube://fichaje`.
 
 Los roles no cambian: `admin` es RR. HH./administración y `employee` el resto.

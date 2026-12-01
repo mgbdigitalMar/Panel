@@ -1,17 +1,18 @@
 import { useState } from 'react';
-import { CalendarClock, Plus, Pencil, Star } from 'lucide-react';
-import { Avatar, Button, Input, Modal } from '../../components/ui';
-import { DeskPanel, DeskTable, CellStack, RowAction, DeskEmpty, DeskSelect, TypeTile } from '../../components/Desk';
-import { FeedGroup, FeedItem, ItemAction, TouchEmpty, TouchButton, LeafIcon } from '../../components/Touch';
+import { CalendarClock, Plus, Pencil, Star, UserCog, RotateCcw } from 'lucide-react';
+import { Avatar, Button, Input, Modal, ConfirmModal } from '../../components/ui';
+import { DeskPanel, DeskTable, CellStack, RowAction, RowActions, DeskEmpty, DeskSelect, TypeTile, StatusPill, DeskSearch } from '../../components/Desk';
+import { FeedGroup, FeedItem, ItemAction, TouchEmpty, TouchButton, LeafIcon, Toolbar } from '../../components/Touch';
 import {
-  WEEKDAYS, weeklyMinutes, formatMinutes, scheduleError, saveWorkSchedule, assignWorkSchedule,
+  WEEKDAYS, weeklyMinutes, formatMinutes, scheduleError, scheduleSummary, resolveSchedule,
+  saveWorkSchedule, assignWorkSchedule, setPersonalSchedule, clearPersonalSchedule,
 } from '../../../shared/services/timeTracking.js';
 import { toUserMessage } from '../../../shared/utils/errors.js';
 import { supabase } from '../../utils/supabase';
 import styles from './Fichaje.module.scss';
 
 const blankDays = () => Object.fromEntries(WEEKDAYS.map((w) => [w.day, { on: w.day <= 5, start: '08:00', end: w.day === 5 ? '14:30' : '17:00', break: w.day === 5 ? 0 : 60 }]));
-const toForm = (s) => ({
+const toForm = (s, extra = {}) => ({
   id: s?.id || null,
   name: s?.name || '',
   tolerance: String(s?.toleranceMinutes ?? 10),
@@ -22,35 +23,60 @@ const toForm = (s) => ({
       return [w.day, slot ? { on: true, start: slot.start, end: slot.end, break: slot.break ?? 0 } : { on: false, start: '08:00', end: '17:00', break: 60 }];
     }))
     : blankDays(),
+  ...extra,
 });
+const formDays = (form) => Object.fromEntries(Object.entries(form.days).filter(([, d]) => d.on)
+  .map(([k, d]) => [k, { start: d.start, end: d.end, break: Number(d.break) || 0 }]));
+const fold = (v) => String(v || '').toLocaleLowerCase('es');
 
 /**
- * Horarios (RR. HH.): the working hours of each weekday, the break and the tolerance a day can
- * differ by without counting as overtime or a shortfall; which one is the default and who has
- * another. Time worked is always compared with the person's schedule.
+ * Horarios (RR. HH.). Two levels:
+ *  - Shared schedules (Jornada general, Tarde…): the hours of each weekday, the break and the
+ *    tolerance a day can differ by without counting as overtime or a shortfall; one is the default.
+ *  - Each person's schedule: a shared one, or their own entry and exit times
+ *    (set_personal_schedule), changed here without touching anyone else's.
+ * Time worked is always compared with the person's schedule.
  */
 export default function SchedulesPanel({ touch, schedules, employees, onChanged, onEmployeesChanged, announce }) {
-  const [form, setForm] = useState(null);
+  const [form, setForm] = useState(null); // a shared schedule, or { person } for someone's own
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [assigning, setAssigning] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [query, setQuery] = useState('');
+
   const editable = schedules.some((s) => s.id);
-  const defaultId = schedules.find((s) => s.isDefault)?.id || null;
+  const shared = schedules.filter((s) => s.id && !s.employeeId);
+  const defaultId = shared.find((s) => s.isDefault)?.id || null;
+  const personalOf = (emp) => schedules.find((s) => s.employeeId && String(s.employeeId) === String(emp.id)) || null;
   const usage = (id) => employees.filter((e) => (e.workScheduleId || defaultId) === id).length;
+  const refresh = () => { onChanged?.(); onEmployeesChanged?.(); };
 
   const setDay = (day, patch) => setForm((f) => ({ ...f, days: { ...f.days, [day]: { ...f.days[day], ...patch } } }));
 
   const save = async () => {
     if (saving) return;
-    const name = form.name.trim();
-    if (!name) { setError('Pon un nombre al horario.'); return; }
-    if (schedules.some((s) => s.id !== form.id && s.name.localeCompare(name, 'es', { sensitivity: 'base' }) === 0)) { setError('Ya hay un horario con ese nombre.'); return; }
-    const days = Object.fromEntries(Object.entries(form.days).filter(([, d]) => d.on).map(([k, d]) => [k, { start: d.start, end: d.end, break: Number(d.break) || 0 }]));
+    const days = formDays(form);
     if (!Object.keys(days).length) { setError('Marca al menos un día de trabajo.'); return; }
     const problem = scheduleError(days);
     if (problem) { setError(problem); return; }
     const tolerance = Number(form.tolerance);
     if (!Number.isInteger(tolerance) || tolerance < 0 || tolerance > 120) { setError('La tolerancia debe estar entre 0 y 120 minutos.'); return; }
+
+    if (form.person) {
+      setSaving(true);
+      const res = await setPersonalSchedule(supabase, form.person.id, days, tolerance);
+      setSaving(false);
+      if (res.error) { setError(toUserMessage(res.error)); return; }
+      announce?.('✅', `Horario de ${form.person.name} actualizado: ${scheduleSummary({ days })}.`);
+      setForm(null);
+      refresh();
+      return;
+    }
+
+    const name = form.name.trim();
+    if (!name) { setError('Pon un nombre al horario.'); return; }
+    if (schedules.some((s) => s.id !== form.id && s.name.localeCompare(name, 'es', { sensitivity: 'base' }) === 0)) { setError('Ya hay un horario con ese nombre.'); return; }
     setSaving(true);
     const res = await saveWorkSchedule(supabase, { id: form.id, name, days, toleranceMinutes: tolerance, isDefault: form.isDefault });
     setSaving(false);
@@ -61,25 +87,47 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
   };
 
   const assign = async (emp, scheduleId) => {
+    const personal = personalOf(emp);
+    if (!personal && (emp.workScheduleId || defaultId) === scheduleId) return;
     setAssigning(emp.id);
-    const res = await assignWorkSchedule(supabase, emp.id, scheduleId === defaultId ? null : scheduleId);
+    const res = await assignWorkSchedule(supabase, emp.id, scheduleId === defaultId ? null : scheduleId, { hadPersonal: !!personal });
     setAssigning(null);
     if (res.error) { announce?.('❌', toUserMessage(res.error), 7000); return; }
     announce?.('✅', `Horario de ${emp.name} actualizado.`);
-    onEmployeesChanged?.();
+    refresh();
   };
 
+  // Their own times, starting from the schedule they have now
+  const editPerson = (emp) => {
+    const current = resolveSchedule(schedules, emp);
+    setForm(toForm(current, { id: null, person: emp, name: '' }));
+    setError('');
+  };
+
+  const askClear = (emp) => setConfirm({
+    title: 'Volver al horario general',
+    message: `${emp.name} dejará de tener su horario personalizado y pasará al predeterminado. Sus fichajes no cambian; sus horas previstas se calcularán con el horario general.`,
+    action: async () => {
+      const res = await clearPersonalSchedule(supabase, emp.id);
+      if (res.error) { announce?.('❌', toUserMessage(res.error), 7000); return; }
+      announce?.('↩️', `${emp.name} vuelve al horario general.`);
+      refresh();
+    },
+  });
+
   const daysText = (s) => WEEKDAYS.filter((w) => s.days?.[w.day] || s.days?.[String(w.day)]).map((w) => w.short).join(' ');
-  const options = schedules.filter((s) => s.id).map((s) => ({ value: s.id, label: s.isDefault ? `${s.name} (predeterminado)` : s.name }));
-  const people = [...employees].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'));
+  const options = shared.map((s) => ({ value: s.id, label: s.isDefault ? `${s.name} (predeterminado)` : s.name }));
+  const people = [...employees]
+    .filter((e) => !query.trim() || [e.name, e.dept].some((v) => fold(v).includes(fold(query.trim()))))
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'));
 
   const list = !editable ? (
     touch
       ? <TouchEmpty compact icon={CalendarClock} title="Horarios no disponibles" text="Falta aplicar la migración del fichaje en Supabase. Mientras, se usa el horario de siempre." />
       : <DeskEmpty icon={CalendarClock} title="Horarios no disponibles" text="Falta aplicar la migración del fichaje en Supabase. Mientras, se usa el horario de siempre." />
   ) : touch ? (
-    <FeedGroup title="Horarios">
-      {schedules.map((s) => (
+    <FeedGroup title="Horarios compartidos">
+      {shared.map((s) => (
         <FeedItem key={s.id}
           lead={<LeafIcon icon={CalendarClock} tone={s.isDefault ? 'accent' : 'neutral'} />}
           title={s.name}
@@ -98,11 +146,11 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
       ))}
     </FeedGroup>
   ) : (
-    <DeskTable label="Horarios" head={[{ label: 'Horario' }, { label: 'Días' }, { label: 'Horas semanales' }, { label: 'Tolerancia' }, { label: 'Personas' }, { label: 'Acciones', end: true }]}>
-      {schedules.map((s) => (
+    <DeskTable label="Horarios compartidos" head={[{ label: 'Horario' }, { label: 'Días y horas' }, { label: 'Horas semanales' }, { label: 'Tolerancia' }, { label: 'Personas' }, { label: 'Acciones', end: true }]}>
+      {shared.map((s) => (
         <tr key={s.id}>
           <td><CellStack lead={<TypeTile icon={CalendarClock} tone={s.isDefault ? 'accent' : 'neutral'} />} title={s.name} sub={s.isDefault ? 'Predeterminado' : undefined} /></td>
-          <td>{daysText(s)}</td>
+          <td>{scheduleSummary(s)}</td>
           <td className={styles.num}>{formatMinutes(weeklyMinutes(s))}</td>
           <td className={styles.num}>{s.toleranceMinutes} min</td>
           <td className={styles.num}>{usage(s.id)}</td>
@@ -112,27 +160,64 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
     </DeskTable>
   );
 
+  const personRows = people.map((emp) => {
+    const personal = personalOf(emp);
+    const current = resolveSchedule(schedules, emp);
+    return { emp, personal, current };
+  });
+
   const assignment = editable && (touch ? (
-    <FeedGroup title="Horario de cada persona">
-      {people.map((emp) => (
-        <FeedItem key={emp.id}
-          lead={<Avatar initials={emp.avatar} src={emp.avatarUrl} size={40} />}
-          title={emp.name}
-          meta={schedules.find((s) => s.id === (emp.workScheduleId || defaultId))?.name || '—'}
-          actions={options.map((o) => (
-            <ItemAction key={o.value} pressed={(emp.workScheduleId || defaultId) === o.value} disabled={assigning === emp.id}
-              onClick={() => assign(emp, o.value)}>{o.label}</ItemAction>
-          ))}
-        />
-      ))}
-    </FeedGroup>
+    <>
+      <Toolbar search={{ label: 'Buscar personas', icon: UserCog, value: query, onChange: setQuery, placeholder: 'Buscar persona' }} />
+      <FeedGroup title="Horario de cada persona">
+        {personRows.map(({ emp, personal, current }) => (
+          <FeedItem key={emp.id}
+            lead={<Avatar initials={emp.avatar} src={emp.avatarUrl} size={40} />}
+            title={emp.name}
+            meta={scheduleSummary(current)}
+            status={personal ? { tone: 'purple', text: 'Personalizado' } : undefined}
+            details={[
+              { label: 'Horario', value: personal ? 'Personalizado' : current.name, wide: true },
+              ...WEEKDAYS.map((w) => {
+                const slot = current.days?.[w.day] || current.days?.[String(w.day)];
+                return { label: w.label, value: slot ? `${slot.start}–${slot.end}${slot.break ? ` · pausa ${slot.break} min` : ''}` : 'Libre' };
+              }),
+            ]}
+            actions={(
+              <>
+                <ItemAction icon={UserCog} tone="accent" disabled={assigning === emp.id} onClick={() => editPerson(emp)}>Cambiar entrada y salida</ItemAction>
+                {personal && <ItemAction icon={RotateCcw} disabled={assigning === emp.id} onClick={() => askClear(emp)}>Volver al general</ItemAction>}
+                {options.filter((o) => personal || o.value !== (emp.workScheduleId || defaultId)).map((o) => (
+                  <ItemAction key={o.value} disabled={assigning === emp.id} onClick={() => assign(emp, o.value)}>Usar «{o.label}»</ItemAction>
+                ))}
+              </>
+            )}
+          />
+        ))}
+      </FeedGroup>
+    </>
   ) : (
-    <DeskPanel flush title="Horario de cada persona" sub="Sin horario propio se aplica el predeterminado">
-      <DeskTable label="Horario de cada persona" head={[{ label: 'Persona' }, { label: 'Horario' }]}>
-        {people.map((emp) => (
+    <DeskPanel flush title="Horario de cada persona"
+      sub="Elige un horario compartido o cambia la entrada y la salida solo para esa persona"
+      tools={<DeskSearch label="Buscar personas" value={query} onChange={setQuery} placeholder="Buscar persona" />}>
+      <DeskTable label="Horario de cada persona" head={[{ label: 'Persona' }, { label: 'Entrada y salida' }, { label: 'Horario' }, { label: 'Acciones', end: true }]}>
+        {personRows.map(({ emp, personal, current }) => (
           <tr key={emp.id}>
             <td><CellStack lead={<Avatar initials={emp.avatar} src={emp.avatarUrl} size={30} />} title={emp.name} sub={emp.dept} /></td>
-            <td><DeskSelect label={`Horario de ${emp.name}`} value={emp.workScheduleId || defaultId} onChange={(v) => assign(emp, v)} options={options} /></td>
+            <td>
+              <CellStack title={scheduleSummary(current)} sub={`${formatMinutes(weeklyMinutes(current))} a la semana`} />
+            </td>
+            <td>
+              {personal
+                ? <StatusPill tone="purple">Personalizado</StatusPill>
+                : <DeskSelect label={`Horario de ${emp.name}`} value={emp.workScheduleId || defaultId} onChange={(v) => assign(emp, v)} options={options} />}
+            </td>
+            <td>
+              <RowActions>
+                <RowAction icon={UserCog} tone="accent" disabled={assigning === emp.id} onClick={() => editPerson(emp)}>Cambiar entrada y salida</RowAction>
+                {personal && <RowAction iconOnly icon={RotateCcw} onClick={() => askClear(emp)} label={`Volver al horario general: ${emp.name}`} />}
+              </RowActions>
+            </td>
           </tr>
         ))}
       </DeskTable>
@@ -143,6 +228,7 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
     ? <TouchButton primary icon={Plus} onClick={() => { setForm(toForm(null)); setError(''); }}>Nuevo horario</TouchButton>
     : <Button icon={Plus} onClick={() => { setForm(toForm(null)); setError(''); }}>Nuevo horario</Button>);
 
+  const isPerson = !!form?.person;
   return (
     <>
       {touch ? (
@@ -153,42 +239,61 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
         </section>
       ) : (
         <>
-          <DeskPanel flush title="Horarios" sub="Las horas trabajadas se comparan con el horario de cada persona" tools={newButton}>{list}</DeskPanel>
+          <DeskPanel flush title="Horarios compartidos" sub="Las horas trabajadas se comparan con el horario de cada persona" tools={newButton}>{list}</DeskPanel>
           {assignment}
         </>
       )}
 
-      <Modal open={!!form} onClose={saving ? undefined : () => setForm(null)} title={form?.id ? 'Editar horario' : 'Nuevo horario'}>
+      <Modal open={!!form} onClose={saving ? undefined : () => setForm(null)}
+        title={isPerson ? `Horario de ${form.person.name}` : form?.id ? 'Editar horario' : 'Nuevo horario'}>
         {form && (
           <form className={styles.form} onSubmit={(e) => { e.preventDefault(); save(); }}>
-            <Input label="Nombre" value={form.name} maxLength={80} required onChange={(v) => { setForm({ ...form, name: v }); setError(''); }} />
+            {isPerson ? (
+              <p className={styles.hint}>
+                Cambia la hora de entrada y de salida (y la pausa) de cada día solo para {form.person.name}. El resto del equipo no cambia.
+                Sus fichajes no se modifican: el horario se usa para calcular sus horas previstas y extra.
+              </p>
+            ) : (
+              <Input label="Nombre" value={form.name} maxLength={80} required onChange={(v) => { setForm({ ...form, name: v }); setError(''); }} />
+            )}
             <div className={styles.scheduleDays} role="group" aria-label="Días de trabajo">
               {WEEKDAYS.map((w) => {
                 const d = form.days[w.day];
                 return (
                   <div key={w.day} className={styles.scheduleDay}>
-                    <label><input type="checkbox" checked={d.on} onChange={(e) => setDay(w.day, { on: e.target.checked })} />{w.label}</label>
-                    <label className={styles.fieldLabel}>Entrada<input type="time" value={d.start} disabled={!d.on} onChange={(e) => setDay(w.day, { start: e.target.value })} /></label>
-                    <label className={styles.fieldLabel}>Salida<input type="time" value={d.end} disabled={!d.on} onChange={(e) => setDay(w.day, { end: e.target.value })} /></label>
-                    <label className={styles.fieldLabel}>Pausa (min)<input type="number" min={0} max={600} step={5} value={d.break} disabled={!d.on} onChange={(e) => setDay(w.day, { break: e.target.value })} /></label>
+                    <label><input type="checkbox" checked={d.on} onChange={(e) => { setDay(w.day, { on: e.target.checked }); setError(''); }} />{w.label}</label>
+                    <label className={styles.fieldLabel}>Entrada<input type="time" value={d.start} disabled={!d.on} onChange={(e) => { setDay(w.day, { start: e.target.value }); setError(''); }} /></label>
+                    <label className={styles.fieldLabel}>Salida<input type="time" value={d.end} disabled={!d.on} onChange={(e) => { setDay(w.day, { end: e.target.value }); setError(''); }} /></label>
+                    <label className={styles.fieldLabel}>Pausa (min)<input type="number" min={0} max={600} step={5} value={d.break} disabled={!d.on} onChange={(e) => { setDay(w.day, { break: e.target.value }); setError(''); }} /></label>
                   </div>
                 );
               })}
             </div>
+            <p className={styles.hint} aria-live="polite">
+              {(() => {
+                const days = formDays(form);
+                return scheduleError(days) ? '' : `${scheduleSummary({ days })} · ${formatMinutes(weeklyMinutes({ days }))} a la semana`;
+              })()}
+            </p>
             <Input label="Tolerancia (minutos)" type="number" value={form.tolerance} onChange={(v) => setForm({ ...form, tolerance: v })}
               hint="Diferencia diaria que no cuenta como horas extra ni como falta." />
-            <label className={styles.check}>
-              <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
-              <Star size={16} aria-hidden="true" /> Horario predeterminado (para quien no tenga otro)
-            </label>
+            {!isPerson && (
+              <label className={styles.check}>
+                <input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} />
+                <Star size={16} aria-hidden="true" /> Horario predeterminado (para quien no tenga otro)
+              </label>
+            )}
             {error && <p className={styles.formError} role="alert">{error}</p>}
             <div className={styles.formActions}>
               <Button variant="ghost" onClick={() => setForm(null)} disabled={saving}>Cancelar</Button>
-              <Button type="submit" loading={saving}>{form.id ? 'Guardar' : 'Crear horario'}</Button>
+              <Button type="submit" loading={saving}>{isPerson ? 'Guardar su horario' : form.id ? 'Guardar' : 'Crear horario'}</Button>
             </div>
           </form>
         )}
       </Modal>
+
+      <ConfirmModal isOpen={!!confirm} onClose={() => setConfirm(null)} onConfirm={confirm?.action}
+        title={confirm?.title} message={confirm?.message} confirmText="Volver al general" isDanger={false} icon={RotateCcw} />
     </>
   );
 }

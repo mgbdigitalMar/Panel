@@ -9,8 +9,37 @@ export const CLOCK_KINDS = {
   in: { label: 'Entrada', action: 'Fichar entrada', past: 'Entrada fichada' },
   break_start: { label: 'Inicio de descanso', action: 'Iniciar descanso', past: 'Descanso iniciado' },
   break_end: { label: 'Fin de descanso', action: 'Volver del descanso', past: 'Descanso terminado' },
+  stop_start: { label: 'Inicio de parada', action: 'Hacer una parada', past: 'Parada iniciada' },
+  stop_end: { label: 'Fin de parada', action: 'Volver de la parada', past: 'Parada terminada' },
   out: { label: 'Salida', action: 'Fichar salida', past: 'Salida fichada' },
 };
+
+/**
+ * A stop (parada) for anything other than the break, always with a reason. Personal: not working
+ * time, and when it ends the server writes its length in Tiempo a compensar as hours owed. Work:
+ * an errand or visit for the company, counted as time worked.
+ */
+export const STOP_TYPES = {
+  personal: {
+    label: 'Asunto personal',
+    short: 'Personal',
+    effect: 'Resta: al volver, su duración se anota en Tiempo a compensar como horas que debes.',
+  },
+  work: {
+    label: 'Por trabajo',
+    short: 'Trabajo',
+    effect: 'No resta: cuenta como tiempo trabajado (gestión, visita o recado de la empresa).',
+  },
+};
+
+/** Reason typed for a stop: trimmed; null when valid, else what is wrong (same rule as clock_event). */
+export function stopError(stopType, reason) {
+  if (!STOP_TYPES[stopType]) return 'Indica si la parada es por un asunto personal o por trabajo.';
+  const text = String(reason || '').trim();
+  if (text.length < 5) return 'Explica el motivo de la parada (al menos 5 caracteres).';
+  if (text.length > 300) return 'El motivo puede tener como máximo 300 caracteres.';
+  return null;
+}
 
 export const CORRECTION_KINDS = {
   in: 'Añadir entrada',
@@ -31,6 +60,7 @@ export const CLOCK_STATES = {
   off: { label: 'Sin fichar', tone: 'neutral' },
   working: { label: 'Trabajando', tone: 'success' },
   break: { label: 'En descanso', tone: 'warning' },
+  stop: { label: 'En parada', tone: 'purple' },
   done: { label: 'Jornada terminada', tone: 'accent' },
 };
 
@@ -156,6 +186,8 @@ export function mapSchedule(row) {
     days: row.days || {},
     toleranceMinutes: row.tolerance_minutes ?? 10,
     isDefault: row.is_default === true,
+    // Set: the personal schedule of that person (set_personal_schedule); null: shared
+    employeeId: row.employee_id ?? null,
   };
 }
 
@@ -204,6 +236,8 @@ export function mapEntry(row) {
     source: row.source,
     note: row.note || '',
     correctionId: row.correction_id || null,
+    stopType: row.stop_type || null,
+    hourCompensationId: row.hour_compensation_id ?? null,
     voided: !!row.voided_at,
     voidedAt: row.voided_at || null,
   };
@@ -225,7 +259,8 @@ export function clockState(entries, now = new Date()) {
   if (!last || madridDayKey(last.at) !== today) return { state: 'off', last: null, since: null, firstIn, allowed: ['in'] };
   if (last.kind === 'out') return { state: 'done', last, since: last.at, firstIn, allowed: ['in'] };
   if (last.kind === 'break_start') return { state: 'break', last, since: last.at, firstIn, allowed: ['break_end', 'out'] };
-  return { state: 'working', last, since: last.at, firstIn, allowed: ['break_start', 'out'] };
+  if (last.kind === 'stop_start') return { state: 'stop', last, since: last.at, firstIn, stopType: last.stopType, reason: last.note, allowed: ['stop_end', 'out'] };
+  return { state: 'working', last, since: last.at, firstIn, allowed: ['break_start', 'stop_start', 'out'] };
 }
 
 /**
@@ -240,15 +275,25 @@ export function summarizeDay(entries, { now = new Date(), dayKey } = {}) {
   let state = 'off';
   let worked = 0;
   let breaks = 0;
+  let stops = 0; // personal stops (not worked)
+  let workStops = 0; // stops for the company (counted as worked as well)
+  let stopMark = null;
   let mark = null;
   let anomalies = 0;
+  // Same rules as hr_private.worked_minutes() in supabase/migrations/20261201120000_clock_stops.sql
   for (const e of events) {
     const t = new Date(e.at).getTime();
     if (e.kind === 'in' && state === 'off') { state = 'working'; mark = t; }
     else if (e.kind === 'break_start' && state === 'working') { worked += t - mark; state = 'break'; mark = t; }
+    else if (e.kind === 'stop_start' && state === 'working' && e.stopType === 'work') { state = 'stopWork'; stopMark = t; }
+    else if (e.kind === 'stop_start' && state === 'working') { worked += t - mark; state = 'stop'; mark = t; }
     else if (e.kind === 'break_end' && state === 'break') { breaks += t - mark; state = 'working'; mark = t; }
+    else if (e.kind === 'stop_end' && state === 'stop') { stops += t - mark; state = 'working'; mark = t; }
+    else if (e.kind === 'stop_end' && state === 'stopWork') { workStops += t - stopMark; state = 'working'; }
     else if (e.kind === 'out' && state === 'working') { worked += t - mark; state = 'off'; mark = null; }
+    else if (e.kind === 'out' && state === 'stopWork') { worked += t - mark; workStops += t - stopMark; state = 'off'; mark = null; }
     else if (e.kind === 'out' && state === 'break') { breaks += t - mark; state = 'off'; mark = null; }
+    else if (e.kind === 'out' && state === 'stop') { stops += t - mark; state = 'off'; mark = null; }
     else anomalies += 1;
   }
   let open = false;
@@ -257,7 +302,10 @@ export function summarizeDay(entries, { now = new Date(), dayKey } = {}) {
     if (isToday) {
       open = true;
       const elapsed = Math.max(0, now.getTime() - mark);
-      if (state === 'working') worked += elapsed; else breaks += elapsed;
+      if (state === 'working' || state === 'stopWork') worked += elapsed;
+      if (state === 'stopWork') workStops += Math.max(0, now.getTime() - stopMark);
+      if (state === 'break') breaks += elapsed;
+      if (state === 'stop') stops += elapsed;
     } else {
       incomplete = true;
     }
@@ -268,11 +316,13 @@ export function summarizeDay(entries, { now = new Date(), dayKey } = {}) {
     dayKey: key,
     workedMinutes: Math.floor(worked / MINUTE),
     breakMinutes: Math.floor(breaks / MINUTE),
+    stopMinutes: Math.floor(stops / MINUTE),
+    workStopMinutes: Math.floor(workStops / MINUTE),
     firstIn: ins[0]?.at || null,
     lastOut: outs.length ? outs[outs.length - 1].at : null,
     open,
     incomplete,
-    state: open ? state : events.length ? 'done' : 'off',
+    state: open ? (state === 'stopWork' ? 'stop' : state) : events.length ? 'done' : 'off',
     events,
   };
 }
@@ -321,6 +371,7 @@ export function summarizeRange(entries, { from, to, schedule = FALLBACK_SCHEDULE
   });
   const totals = days.reduce((t, d) => {
     t.worked += d.workedMinutes;
+    t.stops += d.stopMinutes || 0;
     if (d.counts) t.expected += d.expectedMinutes;
     t.balance += d.diffMinutes;
     if (d.diffMinutes > 0) t.overtime += d.diffMinutes;
@@ -328,7 +379,7 @@ export function summarizeRange(entries, { from, to, schedule = FALLBACK_SCHEDULE
     if (d.missing) t.missingDays += 1;
     if (d.workedMinutes > 0) t.workedDays += 1;
     return t;
-  }, { worked: 0, expected: 0, balance: 0, overtime: 0, incompleteDays: 0, missingDays: 0, workedDays: 0 });
+  }, { worked: 0, stops: 0, expected: 0, balance: 0, overtime: 0, incompleteDays: 0, missingDays: 0, workedDays: 0 });
   return { days, totals };
 }
 
@@ -342,6 +393,7 @@ export function timeReportRows(days, personName) {
       d.firstIn ? madridTime(d.firstIn) : '',
       d.lastOut ? madridTime(d.lastOut) : '',
       formatClock(d.breakMinutes),
+      formatClock(d.stopMinutes || 0),
       formatClock(d.workedMinutes),
       formatClock(d.expectedMinutes),
       formatClock(d.diffMinutes),
@@ -349,7 +401,7 @@ export function timeReportRows(days, personName) {
     ]);
 }
 
-export const TIME_REPORT_HEADERS = ['Persona', 'Fecha', 'Entrada', 'Salida', 'Descansos', 'Trabajado', 'Previsto', 'Diferencia', 'Estado'];
+export const TIME_REPORT_HEADERS = ['Persona', 'Fecha', 'Entrada', 'Salida', 'Descansos', 'Paradas personales', 'Trabajado', 'Previsto', 'Diferencia', 'Estado'];
 
 // ── Database ──────────────────────────────────────────────────────────────────────────────
 
@@ -368,7 +420,8 @@ export async function fetchTimeEntries(supabase, { employeeId, from, to } = {}) 
     // A day before and after in UTC covers Spain's day boundaries; the grouping trims the rest
     let query = supabase
       .from('time_entries')
-      .select('id, employee_id, kind, occurred_at, source, note, correction_id, voided_at')
+      // `*`: stop_type and hour_compensation_id only exist after the clock_stops migration
+      .select('*')
       .gte('occurred_at', `${addDays(from, -1)}T00:00:00Z`)
       .lte('occurred_at', `${addDays(to, 1)}T23:59:59Z`)
       .order('occurred_at', { ascending: true })
@@ -387,13 +440,37 @@ export async function fetchTimeEntries(supabase, { employeeId, from, to } = {}) 
 }
 
 /** Clocks the signed-in person in or out (the server sets the time). Resolves to { entry } or { error }. */
-export async function clockEvent(supabase, kind, { source = 'web', note } = {}) {
-  const { data, error } = await supabase.rpc('clock_event', { p_kind: kind, p_source: source, p_note: note || null });
+export async function clockEvent(supabase, kind, { source = 'web', note, stopType } = {}) {
+  const args = { p_kind: kind, p_source: source, p_note: note || null };
+  // Only a stop carries its type (the server checks it and the reason)
+  if (kind === 'stop_start') args.p_stop_type = stopType || null;
+  const { data, error } = await supabase.rpc('clock_event', args);
   if (error) {
     console.error('clockEvent:', error);
     return { error };
   }
   return { entry: mapEntry(Array.isArray(data) ? data[0] : data) };
+}
+
+/**
+ * Sends a closed day's overtime to the hours bank (Tiempo a compensar), pending RR. HH.'s approval.
+ * The server works out the minutes from the clock events and the schedule. Resolves to { hours } or { error }.
+ */
+export async function bankOvertime(supabase, dayKey) {
+  const { data, error } = await supabase.rpc('bank_overtime', { p_day: dayKey });
+  if (error) {
+    console.error('bankOvertime:', error);
+    return { error };
+  }
+  return { hours: Number(data) || 0 };
+}
+
+/** Days whose overtime is already in the bank (pending or approved), from the hours records. */
+export function bankedOvertimeDays(hourCompensations, employeeId) {
+  return new Set((hourCompensations || [])
+    .filter((h) => String(h.employeeId) === String(employeeId) && h.type === 'bolsa' && h.status !== 'rejected'
+      && String(h.reason || '').startsWith('Horas extra del fichaje'))
+    .map((h) => h.date));
 }
 
 export function mapCorrection(row) {
@@ -463,7 +540,8 @@ export async function cancelTimeCorrection(supabase, id) {
 
 /** Schedules by name, or [FALLBACK_SCHEDULE] before the migration. null when the request fails. */
 export async function fetchWorkSchedules(supabase) {
-  const { data, error } = await supabase.from('work_schedules').select('id, name, days, tolerance_minutes, is_default').order('name');
+  // `*`: employee_id only exists after the personal_schedules migration
+  const { data, error } = await supabase.from('work_schedules').select('*').order('name');
   if (error) {
     if (MISSING_TABLE.has(error.code)) return [FALLBACK_SCHEDULE];
     console.error('fetchWorkSchedules:', error);
@@ -490,9 +568,59 @@ export async function saveWorkSchedule(supabase, { id, name, days, toleranceMinu
   return { data: mapSchedule(data) };
 }
 
-/** Assigns a schedule to a person (null = the default one). Admins only (guard_profile_update). */
-export async function assignWorkSchedule(supabase, employeeId, scheduleId) {
+/**
+ * Assigns a shared schedule to a person (null = the default one). Admins only (guard_profile_update).
+ * A personal schedule they had is removed (`hadPersonal`), so it does not linger unused.
+ */
+export async function assignWorkSchedule(supabase, employeeId, scheduleId, { hadPersonal = false } = {}) {
+  if (hadPersonal) {
+    const cleared = await clearPersonalSchedule(supabase, employeeId);
+    if (cleared.error) return cleared;
+  }
   const { error } = await supabase.from('profiles').update({ work_schedule_id: scheduleId || null }).eq('id', employeeId);
   if (error) console.error('assignWorkSchedule:', error);
   return { error: error || null };
+}
+
+/**
+ * RR. HH. sets one person's own entry and exit times (and breaks) per weekday, without touching
+ * the shared schedules: creates or updates their personal schedule and assigns it. `days` uses the
+ * same shape as work_schedules.days. Resolves to { id } or { error }.
+ */
+export async function setPersonalSchedule(supabase, employeeId, days, toleranceMinutes) {
+  const problem = scheduleError(days);
+  if (problem) return { error: { userFacing: true, message: problem } };
+  if (!Object.keys(days || {}).length) return { error: { userFacing: true, message: 'Marca al menos un día de trabajo.' } };
+  const { data, error } = await supabase.rpc('set_personal_schedule', {
+    p_employee: employeeId,
+    p_days: days,
+    p_tolerance: toleranceMinutes == null || toleranceMinutes === '' ? null : Number(toleranceMinutes),
+  });
+  if (error) {
+    console.error('setPersonalSchedule:', error);
+    return { error };
+  }
+  return { id: data };
+}
+
+/** Back to the default schedule: the person's personal one is deleted. */
+export async function clearPersonalSchedule(supabase, employeeId) {
+  const { error } = await supabase.rpc('clear_personal_schedule', { p_employee: employeeId });
+  if (error) console.error('clearPersonalSchedule:', error);
+  return { error: error || null };
+}
+
+/** One line for a schedule's days: «L–J 08:00–17:00 · V 08:00–14:30». Consecutive equal days are joined. */
+export function scheduleSummary(schedule) {
+  const slots = WEEKDAYS.map((w) => ({ w, slot: schedule?.days?.[w.day] || schedule?.days?.[String(w.day)] })).filter((x) => x.slot);
+  const groups = [];
+  for (const { w, slot } of slots) {
+    const text = `${slot.start}–${slot.end}`;
+    const last = groups[groups.length - 1];
+    if (last && last.text === text && last.to.day === w.day - 1) last.to = w;
+    else groups.push({ from: w, to: w, text });
+  }
+  return groups.length
+    ? groups.map((g) => `${g.from.short}${g.to.day !== g.from.day ? `–${g.to.short}` : ''} ${g.text}`).join(' · ')
+    : 'Sin días de trabajo';
 }

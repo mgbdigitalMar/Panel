@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Download, PenLine, AlertTriangle, CalendarDays, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, PenLine, AlertTriangle, CalendarDays, RotateCcw, PiggyBank, Check } from 'lucide-react';
 import { Button, Spinner } from '../../components/ui';
-import { DeskPanel, DeskTable, RowAction, DeskEmpty, StatusPill } from '../../components/Desk';
+import { DeskPanel, DeskTable, RowAction, RowActions, DeskEmpty, StatusPill, optionalCol } from '../../components/Desk';
 import { FeedGroup, FeedItem, ItemAction, TouchEmpty, TouchButton, DateStamp } from '../../components/Touch';
 import {
   summarizeRange, formatMinutes, formatClock, madridTime, madridDayKey, monthStart, monthEnd, addDays,
@@ -40,7 +40,11 @@ export function dayFlag(d) {
  */
 export default function MonthHistory({
   touch, month, setMonth, entries, state, onRetry, schedule, daysOff, personName, onCorrect, correctLabel = 'Corregir',
+  onBank, bankedDays, banking,
 }) {
+  // A closed day with overtime can go to the hours bank once (the server works out the minutes)
+  const canBank = (d) => onBank && d.counts && !d.open && !d.incomplete && d.diffMinutes > 0;
+  const isBanked = (d) => !!bankedDays?.has(d.dayKey);
   const today = madridDayKey();
   const from = monthStart(month);
   const to = monthEnd(month);
@@ -80,6 +84,7 @@ export default function MonthHistory({
         <dd className={totals.balance > 0 ? styles.pos : totals.balance < 0 ? styles.neg : undefined}>{formatMinutes(totals.balance, { signed: true })}</dd>
       </div>
       <div><dt>Horas extra</dt><dd>{formatMinutes(totals.overtime)}</dd></div>
+      {totals.stops > 0 && <div><dt>Paradas personales</dt><dd>{formatMinutes(totals.stops)}</dd></div>}
       <div>
         <dt>Por revisar</dt>
         <dd className={totals.incompleteDays + totals.missingDays ? styles.neg : undefined}>{totals.incompleteDays + totals.missingDays} {totals.incompleteDays + totals.missingDays === 1 ? 'día' : 'días'}</dd>
@@ -113,10 +118,18 @@ export default function MonthHistory({
               status={flag || undefined}
               details={[
                 { label: 'Descansos', value: formatMinutes(d.breakMinutes) },
+                d.stopMinutes > 0 && { label: 'Paradas personales', value: formatMinutes(d.stopMinutes) },
                 { label: 'Diferencia', value: formatMinutes(d.diffMinutes, { signed: true }) },
                 ...d.events.map((e, i) => ({ label: `${i + 1}. ${CLOCK_KINDS[e.kind]?.label}`, value: `${madridTime(e.at)}${e.source === 'correction' ? ' (corregido)' : ''}${e.note ? ` · ${e.note}` : ''}`, wide: true })),
               ]}
-              actions={onCorrect && <ItemAction icon={PenLine} tone="accent" onClick={() => onCorrect(d.dayKey)}>{correctLabel}</ItemAction>}
+              actions={(onCorrect || canBank(d)) && (
+                <>
+                  {canBank(d) && (isBanked(d)
+                    ? <ItemAction icon={Check} disabled>En la bolsa</ItemAction>
+                    : <ItemAction icon={PiggyBank} tone="success" disabled={banking === d.dayKey} onClick={() => onBank(d.dayKey)}>{banking === d.dayKey ? 'Enviando…' : `Pasar ${formatMinutes(d.diffMinutes)} a la bolsa`}</ItemAction>)}
+                  {onCorrect && <ItemAction icon={PenLine} tone="accent" onClick={() => onCorrect(d.dayKey)}>{correctLabel}</ItemAction>}
+                </>
+              )}
             />
           );
         })}
@@ -125,7 +138,7 @@ export default function MonthHistory({
   } else {
     body = (
       <DeskTable label={`Registro de jornada de ${monthTitle(from)}`} head={[
-        { label: 'Día' }, { label: 'Entrada' }, { label: 'Salida' }, { label: 'Descansos' }, { label: 'Trabajado' },
+        { label: 'Día' }, { label: 'Entrada' }, { label: 'Salida' }, { label: 'Descansos' }, { label: 'Paradas', optional: true }, { label: 'Trabajado' },
         { label: 'Horario' }, { label: 'Diferencia' }, { label: 'Estado' }, ...(onCorrect ? [{ label: 'Acciones', end: true }] : []),
       ]}>
         {shown.filter((d) => d.events.length || d.expectedMinutes).map((d) => {
@@ -136,12 +149,21 @@ export default function MonthHistory({
               <td className={styles.num}>{d.firstIn ? madridTime(d.firstIn) : '—'}</td>
               <td className={styles.num}>{d.lastOut ? madridTime(d.lastOut) : '—'}</td>
               <td className={styles.num}>{formatClock(d.breakMinutes)}</td>
+              <td className={`${styles.num} ${optionalCol}`}>{d.stopMinutes ? formatClock(d.stopMinutes) : '—'}</td>
               <td className={styles.num}><strong>{formatClock(d.workedMinutes)}</strong></td>
               <td className={styles.num}>{formatClock(d.expectedMinutes)}</td>
               <td className={`${styles.num} ${d.diffMinutes > 0 ? styles.pos : d.diffMinutes < 0 ? styles.neg : ''}`}>{d.diffMinutes ? formatMinutes(d.diffMinutes, { signed: true }) : '—'}</td>
               <td>{flag ? <StatusPill tone={flag.tone}>{flag.text}</StatusPill> : <span className={styles.muted}>—</span>}</td>
               {onCorrect && (
-                <td><RowAction icon={PenLine} onClick={() => onCorrect(d.dayKey)}>{correctLabel}</RowAction></td>
+                <td>
+                  <RowActions>
+                    {canBank(d) && (isBanked(d)
+                      ? <RowAction icon={Check} disabled>En la bolsa</RowAction>
+                      : <RowAction icon={PiggyBank} tone="success" disabled={banking === d.dayKey} onClick={() => onBank(d.dayKey)}
+                          title={`Pasar ${formatMinutes(d.diffMinutes)} a tu bolsa de Tiempo a compensar`}>A la bolsa</RowAction>)}
+                    <RowAction icon={PenLine} onClick={() => onCorrect(d.dayKey)}>{correctLabel}</RowAction>
+                  </RowActions>
+                </td>
               )}
             </tr>
           );
