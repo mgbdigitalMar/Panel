@@ -8,7 +8,7 @@ import { toKey } from './selectKeys';
 /**
  * The dropdown itself (react-aria): a listbox anchored under the field on every screen size, never
  * the operating system's full-screen picker. Keyboard, typeahead, screen readers and the hidden
- * <select> for forms come from react-aria; the open/close motion is .t-pop-aria
+ * native select element for forms come from react-aria; the open/close motion is .t-pop-aria
  * (_transitions.scss). Loaded by Select.jsx right after the page paints.
  */
 export default function SelectMenu({

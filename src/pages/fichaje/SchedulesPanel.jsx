@@ -6,6 +6,7 @@ import { FeedGroup, FeedItem, ItemAction, TouchEmpty, TouchButton, LeafIcon, Too
 import {
   WEEKDAYS, weeklyMinutes, formatMinutes, scheduleError, scheduleSummary, resolveSchedule,
   saveWorkSchedule, assignWorkSchedule, setPersonalSchedule, clearPersonalSchedule,
+  changeWorkSchedule, pendingScheduleChanges, longDayLabel, madridDayKey,
 } from '../../../shared/services/timeTracking.js';
 import { toUserMessage } from '../../../shared/utils/errors.js';
 import { supabase } from '../../utils/supabase';
@@ -14,6 +15,7 @@ import styles from './Fichaje.module.scss';
 const blankDays = () => Object.fromEntries(WEEKDAYS.map((w) => [w.day, { on: w.day <= 5, start: '08:00', end: w.day === 5 ? '14:30' : '17:00', break: w.day === 5 ? 0 : 60 }]));
 const toForm = (s, extra = {}) => ({
   id: s?.id || null,
+  validFrom: madridDayKey(),
   name: s?.name || '',
   tolerance: String(s?.toleranceMinutes ?? 10),
   isDefault: !!s?.isDefault,
@@ -37,7 +39,12 @@ const fold = (v) => String(v || '').toLocaleLowerCase('es');
  *    (set_personal_schedule), changed here without touching anyone else's.
  * Time worked is always compared with the person's schedule.
  */
-export default function SchedulesPanel({ touch, schedules, employees, onChanged, onEmployeesChanged, announce }) {
+export default function SchedulesPanel({ touch, schedules, employees, resolver, history, onChanged, onEmployeesChanged, announce }) {
+  const today = madridDayKey();
+  // Changes RR. HH. programmed for a later day (they apply themselves that day)
+  const pending = pendingScheduleChanges(history, today);
+  // The schedule each person has today (from the history when there is one)
+  const currentOf = (emp) => (resolver ? resolver(emp, today) : resolveSchedule(schedules, emp));
   const [form, setForm] = useState(null); // a shared schedule, or { person } for someone's own
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -48,7 +55,22 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
   const editable = schedules.some((s) => s.id);
   const shared = schedules.filter((s) => s.id && !s.employeeId);
   const defaultId = shared.find((s) => s.isDefault)?.id || null;
-  const personalOf = (emp) => schedules.find((s) => s.employeeId && String(s.employeeId) === String(emp.id)) || null;
+  // Their personal schedule in force (an archived one only keeps the days it applied to)
+  const personalOf = (emp) => {
+    const current = currentOf(emp);
+    return current?.employeeId && String(current.employeeId) === String(emp.id) ? current : null;
+  };
+  // «Desde el lunes 8 de diciembre: L–V 09:00–17:00», for what waits for a later day
+  const pendingText = (scheduleId, emp) => {
+    const lines = [];
+    for (const v of pending.schedules[scheduleId] || []) lines.push(`Desde el ${longDayLabel(v.validFrom)}: ${scheduleSummary(v)}`);
+    for (const a of (emp && pending.people[emp.id]) || []) {
+      const target = schedules.find((s) => s.id === a.scheduleId);
+      const version = (pending.schedules[a.scheduleId] || []).find((v) => v.validFrom === a.validFrom);
+      lines.push(`Desde el ${longDayLabel(a.validFrom)}: ${target?.employeeId ? 'horario personalizado' : `«${target?.name || 'otro horario'}»`}${version ? ` (${scheduleSummary(version)})` : ''}`);
+    }
+    return [...new Set(lines)].join(' · ');
+  };
   const usage = (id) => employees.filter((e) => (e.workScheduleId || defaultId) === id).length;
   const refresh = () => { onChanged?.(); onEmployeesChanged?.(); };
 
@@ -65,10 +87,13 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
 
     if (form.person) {
       setSaving(true);
-      const res = await setPersonalSchedule(supabase, form.person.id, days, tolerance);
+      if (form.validFrom < today) { setSaving(false); setError('Elige hoy o un día posterior.'); return; }
+      const res = await setPersonalSchedule(supabase, form.person.id, days, tolerance, form.validFrom);
       setSaving(false);
       if (res.error) { setError(toUserMessage(res.error)); return; }
-      announce?.('✅', `Horario de ${form.person.name} actualizado: ${scheduleSummary({ days })}.`);
+      announce?.('✅', form.validFrom > today
+        ? `Cambio programado: desde el ${longDayLabel(form.validFrom)}, ${form.person.name} tendrá ${scheduleSummary({ days })}.`
+        : `Horario de ${form.person.name} actualizado: ${scheduleSummary({ days })}.`);
       setForm(null);
       refresh();
       return;
@@ -77,11 +102,21 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
     const name = form.name.trim();
     if (!name) { setError('Pon un nombre al horario.'); return; }
     if (schedules.some((s) => s.id !== form.id && s.name.localeCompare(name, 'es', { sensitivity: 'base' }) === 0)) { setError('Ya hay un horario con ese nombre.'); return; }
+    if (form.id && form.validFrom < today) { setError('Elige hoy o un día posterior.'); return; }
     setSaving(true);
-    const res = await saveWorkSchedule(supabase, { id: form.id, name, days, toleranceMinutes: tolerance, isDefault: form.isDefault });
+    const original = schedules.find((s) => s.id === form.id);
+    let res;
+    if (!original) {
+      res = await saveWorkSchedule(supabase, { id: null, name, days, toleranceMinutes: tolerance, isDefault: form.isDefault });
+    } else {
+      // Name and default now; the hours from the chosen day (they never rewrite past days)
+      res = await saveWorkSchedule(supabase, { id: original.id, name, days: original.days, toleranceMinutes: original.toleranceMinutes, isDefault: form.isDefault });
+      const hoursChanged = JSON.stringify(days) !== JSON.stringify(formDays(toForm(original))) || tolerance !== original.toleranceMinutes;
+      if (!res.error && hoursChanged) res = await changeWorkSchedule(supabase, { id: original.id, days, toleranceMinutes: tolerance, validFrom: form.validFrom });
+    }
     setSaving(false);
     if (res.error) { setError(toUserMessage(res.error)); return; }
-    announce?.('✅', form.id ? 'Horario guardado.' : 'Horario creado.');
+    announce?.('✅', !original ? 'Horario creado.' : form.validFrom > today ? `Cambio programado desde el ${longDayLabel(form.validFrom)}.` : 'Horario guardado.');
     setForm(null);
     onChanged?.();
   };
@@ -99,7 +134,7 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
 
   // Their own times, starting from the schedule they have now
   const editPerson = (emp) => {
-    const current = resolveSchedule(schedules, emp);
+    const current = currentOf(emp);
     setForm(toForm(current, { id: null, person: emp, name: '' }));
     setError('');
   };
@@ -150,7 +185,7 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
       {shared.map((s) => (
         <tr key={s.id}>
           <td><CellStack lead={<TypeTile icon={CalendarClock} tone={s.isDefault ? 'accent' : 'neutral'} />} title={s.name} sub={s.isDefault ? 'Predeterminado' : undefined} /></td>
-          <td>{scheduleSummary(s)}</td>
+          <td><CellStack title={scheduleSummary(s)} sub={pendingText(s.id) || undefined} /></td>
           <td className={styles.num}>{formatMinutes(weeklyMinutes(s))}</td>
           <td className={styles.num}>{s.toleranceMinutes} min</td>
           <td className={styles.num}>{usage(s.id)}</td>
@@ -162,19 +197,19 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
 
   const personRows = people.map((emp) => {
     const personal = personalOf(emp);
-    const current = resolveSchedule(schedules, emp);
-    return { emp, personal, current };
+    const current = currentOf(emp);
+    return { emp, personal, current, next: pendingText(personal?.id, emp) };
   });
 
   const assignment = editable && (touch ? (
     <>
       <Toolbar search={{ label: 'Buscar personas', icon: UserCog, value: query, onChange: setQuery, placeholder: 'Buscar persona' }} />
       <FeedGroup title="Horario de cada persona">
-        {personRows.map(({ emp, personal, current }) => (
+        {personRows.map(({ emp, personal, current, next }) => (
           <FeedItem key={emp.id}
             lead={<Avatar initials={emp.avatar} src={emp.avatarUrl} size={40} />}
             title={emp.name}
-            meta={scheduleSummary(current)}
+            meta={next ? `${scheduleSummary(current)} · ${next}` : scheduleSummary(current)}
             status={personal ? { tone: 'purple', text: 'Personalizado' } : undefined}
             details={[
               { label: 'Horario', value: personal ? 'Personalizado' : current.name, wide: true },
@@ -201,11 +236,11 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
       sub="Elige un horario compartido o cambia la entrada y la salida solo para esa persona"
       tools={<DeskSearch label="Buscar personas" value={query} onChange={setQuery} placeholder="Buscar persona" />}>
       <DeskTable label="Horario de cada persona" head={[{ label: 'Persona' }, { label: 'Entrada y salida' }, { label: 'Horario' }, { label: 'Acciones', end: true }]}>
-        {personRows.map(({ emp, personal, current }) => (
+        {personRows.map(({ emp, personal, current, next }) => (
           <tr key={emp.id}>
             <td><CellStack lead={<Avatar initials={emp.avatar} src={emp.avatarUrl} size={30} />} title={emp.name} sub={emp.dept} /></td>
             <td>
-              <CellStack title={scheduleSummary(current)} sub={`${formatMinutes(weeklyMinutes(current))} a la semana`} />
+              <CellStack title={scheduleSummary(current)} sub={next || `${formatMinutes(weeklyMinutes(current))} a la semana`} />
             </td>
             <td>
               {personal
@@ -251,10 +286,13 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
             {isPerson ? (
               <p className={styles.hint}>
                 Cambia la hora de entrada y de salida (y la pausa) de cada día solo para {form.person.name}. El resto del equipo no cambia.
-                Sus fichajes no se modifican: el horario se usa para calcular sus horas previstas y extra.
+                Elige desde qué día vale: los días anteriores conservan el horario que tenían, y sus fichajes no cambian.
               </p>
             ) : (
-              <Input label="Nombre" value={form.name} maxLength={80} required onChange={(v) => { setForm({ ...form, name: v }); setError(''); }} />
+              <>
+                <Input label="Nombre" value={form.name} maxLength={80} required onChange={(v) => { setForm({ ...form, name: v }); setError(''); }} />
+                {form.id && <p className={styles.hint}>Las horas nuevas valen desde el día que elijas para quien tenga este horario; los días anteriores conservan las que tenían.</p>}
+              </>
             )}
             <div className={styles.scheduleDays} role="group" aria-label="Días de trabajo">
               {WEEKDAYS.map((w) => {
@@ -275,6 +313,11 @@ export default function SchedulesPanel({ touch, schedules, employees, onChanged,
                 return scheduleError(days) ? '' : `${scheduleSummary({ days })} · ${formatMinutes(weeklyMinutes({ days }))} a la semana`;
               })()}
             </p>
+            {(form.person || form.id) && (
+              <Input label="Aplicar desde" type="date" value={form.validFrom} min={today} required
+                onChange={(v) => { setForm({ ...form, validFrom: v || today }); setError(''); }}
+                hint={form.validFrom > today ? `Hasta el ${longDayLabel(form.validFrom)} sigue el horario actual.` : 'Desde hoy.'} />
+            )}
             <Input label="Tolerancia (minutos)" type="number" value={form.tolerance} onChange={(v) => setForm({ ...form, tolerance: v })}
               hint="Diferencia diaria que no cuenta como horas extra ni como falta." />
             {!isPerson && (

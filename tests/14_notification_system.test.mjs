@@ -78,7 +78,12 @@ export async function runNotificationSystemTests() {
   for (const t of ['requests', 'personal_days', 'hour_compensations', 'reservations', 'documents', 'news']) {
     assert(`Trigger de negocio en ${t}`, migration.includes(`('${t}', `));
   }
-  assert('Solo hay categorías de módulos que existen', NOTIFICATION_CATEGORIES.every((c) => new RegExp(`'${c.id}'`).test(migration.match(/category in \(([^)]*)\)/)?.[1] || '')));
+  // The latest definition of the allowed categories wins (a later migration may add one, e.g. 'clock')
+  const categoryLists = fs.readdirSync(path.join(process.cwd(), 'supabase', 'migrations')).sort()
+    .map((f) => fs.readFileSync(path.join(process.cwd(), 'supabase', 'migrations', f), 'utf8').match(/check \(category in \(([^)]*)\)\)/)?.[1])
+    .filter(Boolean);
+  const allowedCategories = categoryLists[categoryLists.length - 1] || '';
+  assert('Solo hay categorías de módulos que existen', NOTIFICATION_CATEGORIES.every((c) => new RegExp(`'${c.id}'`).test(allowedCategories)));
 
   const detailed = notificationPresentation({ title: 'Solicitud aprobada', body: 'Para el lunes', actor: { name: 'Ana' }, recipient: { name: 'Eva' } });
   assert('El aviso conserva titulo y motivo', detailed.title === 'Solicitud aprobada' && detailed.body.endsWith('Para el lunes'));

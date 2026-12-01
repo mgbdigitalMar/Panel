@@ -11,9 +11,11 @@ import { haptic } from '../utils/haptics';
 import { supabase } from '../utils/supabase';
 import {
   CLOCK_KINDS, FALLBACK_SCHEDULE, clockEvent, fetchTimeEntries, fetchTimeCorrections, fetchWorkSchedules,
-  reviewTimeCorrection, cancelTimeCorrection, resolveSchedule, bankOvertime, bankedOvertimeDays, formatMinutes, STOP_TYPES, madridDayKey, madridTime, monthStart, monthEnd, weekStart,
+  reviewTimeCorrection, cancelTimeCorrection, bankOvertime, bankedOvertimeDays, formatMinutes, STOP_TYPES,
+  fetchScheduleHistory, makeScheduleResolver, fetchHolidays, holidayMap, emitClockChange,
+  fetchMonthSignoffs, signTimeMonth, madridDayKey, madridTime, monthStart, monthEnd, weekStart,
 } from '../../shared/services/timeTracking.js';
-import { toUserMessage } from '../../shared/utils/errors.js';
+import { toUserMessage, classifyError } from '../../shared/utils/errors.js';
 import ClockCard from './fichaje/ClockCard';
 import TodayCard from './fichaje/TodayCard';
 import MonthHistory from './fichaje/MonthHistory';
@@ -21,6 +23,7 @@ import CorrectionsList from './fichaje/CorrectionsList';
 import CorrectionModal from './fichaje/CorrectionModal';
 import TeamPanel, { daysOffOf } from './fichaje/TeamPanel';
 import SchedulesPanel from './fichaje/SchedulesPanel';
+import HolidaysPanel from './fichaje/HolidaysPanel';
 import styles from './fichaje/Fichaje.module.scss';
 
 const VIEWS = [
@@ -48,6 +51,9 @@ export default function FichajePage() {
 
   const today = madridDayKey();
   const [schedules, setSchedules] = useState([FALLBACK_SCHEDULE]);
+  // When each schedule had which hours and each person which schedule (cada día con el suyo)
+  const [history, setHistory] = useState({ versions: [], assignments: [] });
+  const [holidays, setHolidays] = useState([]);
   const [recent, setRecent] = useState({ rows: [], state: 'loading', missing: false });
   const [month, setMonthState] = useState(monthStart(today));
   const [monthData, setMonthData] = useState({ rows: [], state: 'loading' });
@@ -56,15 +62,24 @@ export default function FichajePage() {
   const [correcting, setCorrecting] = useState(null); // { dayKey, employeeId }
   const [busy, setBusy] = useState(null);
   const [clockError, setClockError] = useState('');
+  // Without connection the event is not saved (the server sets the time): it can be retried
+  const [failed, setFailed] = useState(null);
   const [reviewBusy, setReviewBusy] = useState(null);
 
   const subject = person || user;
   const setMonth = (key) => setMonthState(monthStart(key > today ? today : key));
 
   const loadSchedules = useCallback(async () => {
-    const list = await fetchWorkSchedules(supabase);
+    const [list, hist, days] = await Promise.all([
+      fetchWorkSchedules(supabase),
+      // RR. HH. reads everyone's history (the team view); everyone else, their own
+      fetchScheduleHistory(supabase, isAdmin ? {} : { employeeId: user?.id }),
+      fetchHolidays(supabase),
+    ]);
     if (list?.length) setSchedules(list);
-  }, []);
+    if (!hist.error) setHistory({ versions: hist.versions, assignments: hist.assignments });
+    if (days) setHolidays(days);
+  }, [isAdmin, user?.id]);
 
   const loadRecent = useCallback(async () => {
     if (!user?.id) return;
@@ -111,8 +126,12 @@ export default function FichajePage() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [loadRecent, loadMonth, loadCorrections, loadPending]);
 
-  const mySchedule = useMemo(() => resolveSchedule(schedules, user), [schedules, user]);
-  const subjectSchedule = useMemo(() => resolveSchedule(schedules, subject), [schedules, subject]);
+  const resolver = useMemo(() => makeScheduleResolver({ schedules, ...history }), [schedules, history]);
+  const holidaysByDay = useMemo(() => holidayMap(holidays), [holidays]);
+  const mySchedule = useMemo(() => resolver(user, today), [resolver, user, today]);
+  const subjectSchedule = useMemo(() => resolver(subject, today), [resolver, subject, today]);
+  const myScheduleFor = useCallback((day) => resolver(user, day), [resolver, user]);
+  const subjectScheduleFor = useCallback((day) => resolver(subject, day), [resolver, subject]);
   const myDaysOff = useMemo(() => daysOffOf(personalDays, user?.id), [personalDays, user?.id]);
   const subjectDaysOff = useMemo(() => daysOffOf(personalDays, subject?.id), [personalDays, subject?.id]);
 
@@ -124,11 +143,16 @@ export default function FichajePage() {
     setBusy(null);
     if (res.error) {
       haptic('error');
-      setClockError(toUserMessage(res.error));
+      const offline = classifyError(res.error) === 'network';
+      setFailed(offline ? { kind, note, stopType } : null);
+      setClockError(offline
+        ? `Sin conexión: no se ha podido ${CLOCK_KINDS[kind].action.toLocaleLowerCase('es')}. No se ha guardado nada; reinténtalo cuando vuelva la conexión.`
+        : toUserMessage(res.error));
       loadRecent(); // another device may have clocked meanwhile
       return null;
     }
     haptic('success');
+    setFailed(null);
     announce('✅', res.entry.hourCompensationId != null
       ? `${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}. La parada se ha anotado en Tiempo a compensar.`
       : kind === 'stop_start'
@@ -136,6 +160,7 @@ export default function FichajePage() {
         : `${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}.`);
     setRecent((prev) => ({ ...prev, rows: [...prev.rows, res.entry], state: 'ready' }));
     if (!person && month === monthStart(today)) loadMonth();
+    emitClockChange(); // the avatar ring and Inicio read today again
     return res.entry;
   };
 
@@ -145,7 +170,7 @@ export default function FichajePage() {
     setReviewBusy(null);
     if (res.error) { announce('❌', toUserMessage(res.error), 7000); return false; }
     announce(approve ? '✅' : '❌', approve ? 'Corrección aprobada y aplicada.' : 'Corrección rechazada. Se ha avisado a la persona.');
-    loadCorrections(); loadPending(); loadMonth(); loadRecent();
+    loadCorrections(); loadPending(); loadMonth(); loadRecent(); emitClockChange();
     return true;
   };
 
@@ -171,9 +196,29 @@ export default function FichajePage() {
     announce('🏦', `${formatMinutes(Math.round(res.hours * 60))} enviadas a tu bolsa de Tiempo a compensar. RR. HH. las aprobará.`);
   };
 
+  const signoffKey = `${subject?.id}|${month}`;
+  const [signoff, setSignoff] = useState({ key: null, value: null });
+  useEffect(() => {
+    if (!subject?.id) return undefined;
+    let live = true;
+    fetchMonthSignoffs(supabase, { employeeId: subject.id, month, withSignature: true }).then((list) => {
+      if (live && list) setSignoff({ key: `${subject.id}|${month}`, value: list[0] || null });
+    });
+    return () => { live = false; };
+  }, [subject?.id, month, monthData.rows]);
+  const monthSignoff = signoff.key === signoffKey ? signoff.value : undefined;
+  const onSign = async ({ strokes, signerName }) => {
+    const res = await signTimeMonth(supabase, { month, strokes, signerName, source: 'web' });
+    if (res.error) return toUserMessage(res.error);
+    setSignoff({ key: signoffKey, value: res.signoff });
+    haptic('success');
+    announce('✍️', 'Registro del mes firmado. Puedes imprimirlo o guardarlo en PDF.');
+    return null;
+  };
+
   const afterCorrection = (msg) => {
     announce(isAdmin ? '✅' : '📨', msg);
-    loadCorrections(); loadPending(); loadMonth(); loadRecent();
+    loadCorrections(); loadPending(); loadMonth(); loadRecent(); emitClockChange();
   };
 
   const desc = view === 'team'
@@ -205,16 +250,18 @@ export default function FichajePage() {
   const mine = (
     <>
       <div className={styles.clockGrid}>
-        <ClockCard entries={recent.rows} schedule={mySchedule} onClock={onClock} busy={busy}
+        <ClockCard entries={recent.rows} schedule={mySchedule} holiday={holidaysByDay[today]} onClock={onClock} busy={busy}
+          onRetry={failed ? () => onClock(failed.kind, failed.note, failed.stopType) : undefined}
           error={clockError || (recent.state === 'error' && !recent.missing ? 'No se han podido cargar tus fichajes de hoy. Comprueba la conexión.' : '')}
           unavailable={recent.missing} />
-        <TodayCard entries={recent.rows} schedule={mySchedule} daysOff={myDaysOff}
+        <TodayCard entries={recent.rows} schedule={mySchedule} scheduleFor={myScheduleFor} holidays={holidaysByDay} daysOff={myDaysOff}
           onCorrect={(dayKey) => setCorrecting({ dayKey, employeeId: user.id })} />
       </div>
       <MonthHistory touch={touch} month={month} setMonth={setMonth} entries={monthData.rows} state={monthData.state} onRetry={loadMonth}
-        schedule={mySchedule} daysOff={myDaysOff} personName={user?.name}
+        schedule={mySchedule} scheduleFor={myScheduleFor} holidays={holidaysByDay} daysOff={myDaysOff} personName={user?.name}
         onCorrect={(dayKey) => setCorrecting({ dayKey, employeeId: user.id })} correctLabel="Solicitar corrección"
-        onBank={onBank} bankedDays={banked} banking={banking} />
+        onBank={onBank} bankedDays={banked} banking={banking}
+        signoff={monthSignoff} canSign signerName={user?.name} onSign={onSign} announce={announce} />
       <CorrectionsList touch={touch} title="Tus correcciones" rows={corrections.rows} state={corrections.state} onRetry={loadCorrections}
         onCancel={onCancel} busyId={reviewBusy}
         emptyText="Si olvidas fichar o fichas a una hora equivocada, pide aquí la corrección: RR. HH. la revisará." />
@@ -230,7 +277,8 @@ export default function FichajePage() {
         <p><strong>{person.name}</strong>{person.dept ? ` · ${person.dept}` : ''} · horario «{subjectSchedule.name}»</p>
       </div>
       <MonthHistory touch={touch} month={month} setMonth={setMonth} entries={monthData.rows} state={monthData.state} onRetry={loadMonth}
-        schedule={subjectSchedule} daysOff={subjectDaysOff} personName={person.name}
+        schedule={subjectSchedule} scheduleFor={subjectScheduleFor} holidays={holidaysByDay} daysOff={subjectDaysOff} personName={person.name}
+        signoff={monthSignoff} announce={announce}
         onCorrect={(dayKey) => setCorrecting({ dayKey, employeeId: person.id })} />
       <CorrectionsList touch={touch} isAdmin title={`Correcciones de ${person.name}`} rows={corrections.rows} state={corrections.state} onRetry={loadCorrections}
         employees={employees} onReview={onReview} busyId={reviewBusy} emptyText="Esta persona no ha pedido correcciones." />
@@ -240,7 +288,7 @@ export default function FichajePage() {
       <CorrectionsList touch={touch} isAdmin title="Correcciones pendientes" rows={corrections.rows.filter((c) => c.status === 'pending')}
         state={corrections.state} onRetry={loadCorrections} employees={employees} onReview={onReview} busyId={reviewBusy}
         emptyText="No hay correcciones por revisar." />
-      <TeamPanel touch={touch} employees={employees} schedules={schedules} personalDays={personalDays} announce={announce}
+      <TeamPanel touch={touch} employees={employees} resolver={resolver} holidays={holidaysByDay} personalDays={personalDays} announce={announce}
         onOpenPerson={setPerson} onCorrect={(dayKey, employeeId) => setCorrecting({ dayKey, employeeId })} />
     </>
   );
@@ -261,8 +309,11 @@ export default function FichajePage() {
       {view === 'mine' && mine}
       {view === 'team' && isAdmin && team}
       {view === 'schedules' && isAdmin && (
-        <SchedulesPanel touch={touch} schedules={schedules} employees={employees} announce={announce}
+        <SchedulesPanel touch={touch} schedules={schedules} employees={employees} resolver={resolver} history={history} announce={announce}
           onChanged={loadSchedules} onEmployeesChanged={refreshEmployees} />
+      )}
+      {view === 'schedules' && isAdmin && (
+        <HolidaysPanel touch={touch} holidays={holidays} announce={announce} onChanged={loadSchedules} />
       )}
 
       <p className={styles.legal}>

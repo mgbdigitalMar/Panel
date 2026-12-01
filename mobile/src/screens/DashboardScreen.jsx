@@ -22,7 +22,11 @@ import { ActionGrid, Avatar, IconTile, Pill, ProgressBar, Row, SectionHead, Wash
 import { usePendingApprovals } from '../hooks/usePendingApprovals';
 import { buildRequestItems, hourStats, personalDaysSummary, requestTitle, requestDetail, REQUEST_TONE } from '../utils/domain';
 import { fmtHM, fmtHMSigned, firstName, greeting, todayISO, parseDate, toISODate, addDays, startOfWeek, MONTHS, MONTHS_SHORT, DAYS, DAYS_SHORT } from '../utils/format';
-import { workdayProgress, isWeekend, motivationFor } from '../utils/workday';
+import { useMyWorkday } from '../hooks/useMyWorkday';
+import { clockEvent, emitClockChange, madridTime } from '@shared/services/timeTracking.js';
+import { toUserMessage } from '@shared/utils/errors.js';
+import { supabase } from '../lib/supabase';
+import { useToast } from '../context/ToastContext';
 import { requestIcon } from '../utils/icons';
 import { BRAND } from '../theme/tokens';
 import { UpcomingBookings } from '../components/UpcomingBookings';
@@ -37,14 +41,15 @@ function useNow(interval = 60000) {
   return now;
 }
 
-/** Mon–Fri as capsules filled with the workday: past days full, today partial, future empty. */
-function WeekCapsules({ now, busyDays }) {
+/** Mon–Fri as capsules filled with the time actually worked against each day's schedule (fichaje). */
+function WeekCapsules({ now, busyDays, week = [] }) {
   const today = toISODate(now);
   const monday = startOfWeek(now);
   const items = [0, 1, 2, 3, 4].map((i) => {
     const d = addDays(monday, i);
     const iso = toISODate(d);
-    const value = iso < today ? 100 : iso === today ? workdayProgress(now) : 0;
+    const day = week.find((w) => w.dayKey === iso);
+    const value = !day ? 0 : day.expectedMinutes ? Math.min(100, (day.workedMinutes / day.expectedMinutes) * 100) : day.workedMinutes ? 100 : 0;
     const isToday = iso === today;
     const busy = busyDays.has(iso);
     return {
@@ -184,11 +189,24 @@ export default function DashboardScreen() {
     })),
   ];
 
-  const progress = workdayProgress(now);
-  const weekend = isWeekend(now);
-  const status = weekend ? 'Fin de semana' : progress >= 100 ? 'Jornada completada' : progress <= 0 ? 'Antes de jornada' : 'En curso';
-  const workdayText = weekend ? 'Disfruta del descanso' : progress >= 100 ? '¡Buen trabajo hoy!' : progress <= 0 ? 'La jornada empieza a las 8:00' : motivationFor(now);
-  const endsAt = now.getDay() === 5 ? '14:30' : '17:00';
+  // Today from the real clock events and the schedule in force (not a fixed 08:00–17:00)
+  const workday = useMyWorkday();
+  const toast = useToast();
+  const [clocking, setClocking] = useState(false);
+  const progress = workday.progress;
+  // Not clocked in yet on a working day: clock in from here, in one tap; everything else opens Fichaje
+  const canClockIn = workday.loaded && !workday.missing && workday.state === 'off' && workday.expectedMinutes > 0;
+  const clockIn = async () => {
+    if (clocking) return;
+    setClocking(true);
+    const res = await clockEvent(supabase, 'in', { source: 'app' });
+    setClocking(false);
+    if (res.error) { toast.error(toUserMessage(res.error)); return; }
+    toast.success(`Entrada fichada a las ${madridTime(res.entry.at)}`);
+    emitClockChange();
+  };
+  const status = workday.label;
+  const workdayText = workday.hint;
 
   return (
     <Screen tabBarSpace onRefresh={onRefresh} refreshing={refreshing}>
@@ -211,17 +229,21 @@ export default function DashboardScreen() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
           <View style={{ flex: 1, gap: 3 }}>
             <T size={15} weight="semibold" accessibilityRole="header">Tu jornada</T>
-            <T size={12} color={colors.text2}>{status} ? {weekend ? 'Disfruta del descanso' : `8:00?${endsAt}`}</T>
+            <T size={12} color={colors.text2}>{status}{workday.slot ? ` · ${workday.slot.start}–${workday.slot.end}` : ''}</T>
           </View>
           <T size={25} weight="medium" color={colors.accentFg}>{Math.round(progress)}%</T>
         </View>
         <ProgressBar value={progress} height={5} accessibilityLabel="Progreso de jornada laboral" />
         <T size={12} color={colors.text2}>{workdayText}</T>
         {/* Clocking in is the day's first task: one tap from Inicio */}
-        <GlassButton title="Fichaje" icon={Clock} onPress={() => navigation.navigate('Fichaje')} accessibilityLabel="Abrir fichaje: entrada, descansos y salida" />
+        {canClockIn ? (
+          <GlassButton title="Fichar entrada" icon={Clock} loading={clocking} onPress={clockIn} accessibilityLabel="Fichar la entrada ahora" />
+        ) : (
+          <GlassButton title="Fichaje" icon={Clock} variant="glass" onPress={() => navigation.navigate('Fichaje')} accessibilityLabel="Abrir fichaje: entrada, descansos, paradas y salida" />
+        )}
         <HapticPressable onPress={() => navigation.navigate('Requests')} accessibilityRole="button"
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 8 }}>
-          <T size={13} color={colors.text2}>{myPending.length ? `${myPending.length} en revisi?n` : 'Nada pendiente'}</T>
+          <T size={13} color={colors.text2}>{myPending.length ? `${myPending.length} en revisión` : 'Nada pendiente'}</T>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}><T size={13} weight="semibold" color={colors.accentFg}>Mis solicitudes</T><ChevronRight size={16} color={colors.accentFg} /></View>
         </HapticPressable>
       </GlassCard>
@@ -257,7 +279,7 @@ export default function DashboardScreen() {
           <BigFigure value={String(weekBusy)} unit={weekBusy === 1 ? 'día con agenda' : 'días con agenda'} size={28}
             accessibilityLabel={`${weekBusy} días con reservas o solicitudes esta semana`} />
         </View>
-        <WeekCapsules now={now} busyDays={busyDays} />
+        <WeekCapsules now={now} busyDays={busyDays} week={workday.week} />
       </GlassCard>
 
       {user?.role === 'admin' && pendingApprovals.length > 0 ? (

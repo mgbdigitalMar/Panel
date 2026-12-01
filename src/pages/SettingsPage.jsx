@@ -3,7 +3,7 @@ import { GLASS_OPTIONS } from '../../shared/config/glass.js';
 import { useTheme, useAuth } from '../context';
 import { Card, Avatar } from '../components/ui';
 import {
-  Sun, Moon, Monitor, BellRing, BellOff, Volume2, VolumeX,
+  Sun, Moon, Monitor, BellRing, BellOff, Volume2, VolumeX, AlarmClock,
   Palette, Check, User, Building, Wifi, ShieldCheck, Timer, KeyRound, LogOut,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -19,6 +19,7 @@ import {
 import { supabase } from '../utils/supabase';
 import {
   NOTIFICATION_CATEGORIES, allNotificationsEnabled, fetchNotificationPreferences, setAllNotificationPreferences, fetchNotificationHealth,
+  setNotificationPreference,
 } from '../../shared/services/notifications.js';
 
 const container = {
@@ -90,6 +91,17 @@ export default function SettingsPage() {
       enablePush(user.id).then(setPushMode);
     }
   }, [browserNotifs, user?.id]);
+
+  // Clock reminders alone («¿Has fichado la entrada?»), without silencing the rest
+  const handleClockReminders = async (val) => {
+    if (notifBusy || !notifPrefs || !user?.id) return;
+    setNotifBusy(true);
+    setPrefsError('');
+    const { error } = await setNotificationPreference(supabase, user.id, 'clock', val);
+    setNotifBusy(false);
+    if (error) { setPrefsError('No se ha guardado el cambio. Revisa tu conexión e inténtalo de nuevo.'); return; }
+    setNotifPrefs((p) => ({ ...p, clock: val }));
+  };
 
   const handleAllNotifications = async (val) => {
     if (notifBusy || !notifPrefs || !user?.id) return;
@@ -273,7 +285,7 @@ export default function SettingsPage() {
               </div>
               <div>
                 <span className={styles.rowLabel}>Todas las notificaciones</span>
-                <span className={styles.rowDesc}>Solicitudes, reservas, bolsa de horas, documentos, noticias y eventos.</span>
+                <span className={styles.rowDesc}>Solicitudes, reservas, tiempo a compensar, recordatorios de fichaje, documentos, noticias y eventos.</span>
                 <span className={styles.rowDesc}>
                   {needsIosInstall()
                     ? 'En iPhone, abre Margube en Safari y elige Compartir → Añadir a pantalla de inicio. Después, activa aquí los avisos desde la app instalada.'
@@ -297,6 +309,22 @@ export default function SettingsPage() {
               label="Todas las notificaciones"
               disabled={notifBusy || !notifPrefs || (!allNotifsOn && (!notificationsSupported() || needsIosInstall()))}
             />
+          </div>
+
+          <div className={styles.sep} />
+
+          <div className={styles.row}>
+            <div className={styles.rowInfo}>
+              <div className={clsx(styles.rowIcon, notifPrefs?.clock !== false ? styles.iconSuccess : styles.iconNeutral)}>
+                <AlarmClock size={15} />
+              </div>
+              <div>
+                <span className={styles.rowLabel}>Recordatorios de fichaje</span>
+                <span className={styles.rowDesc}>«¿Has fichado la entrada?» y «¿Has fichado la salida?», 30 minutos después de tu horario. Los demás avisos no cambian.</span>
+              </div>
+            </div>
+            <Toggle checked={notifPrefs?.clock !== false} onChange={handleClockReminders} id="clock-reminders-toggle"
+              label="Recordatorios de fichaje" disabled={notifBusy || !notifPrefs} />
           </div>
 
           <div className={styles.sep} />

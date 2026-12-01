@@ -5,7 +5,8 @@ import DashboardGlass from './DashboardGlass';
 import DashboardTouch from './DashboardTouch';
 import { useTouch } from '../components/Touch';
 import { todayKey } from '../utils/format';
-import { workdayProgress, greetingFor } from '../utils/workday';
+import { greetingFor } from '../utils/workday';
+import { useMyWorkday } from '../hooks/useMyWorkday';
 
 const MONTHS = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
 
@@ -153,7 +154,9 @@ export default function DashboardPage() {
   const greeting = greetingFor(today);
   const dateLine = today.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })
     .replace(/^./, c => c.toUpperCase());
-  const progress = workdayProgress(today);
+  // Today from the real clock events and the schedule in force (not a fixed 08:00–17:00)
+  const workday = useMyWorkday();
+  const progress = workday.progress;
   const motivations = hour < 13
     ? ['¡Buena jornada por delante!', 'Empieza el día con energía', 'El equipo te espera']
     : hour < 17
@@ -196,7 +199,7 @@ export default function DashboardPage() {
   return (
     <Composition d={{
       user, employees, navigate, reservations, requests, news, todayStr,
-      greeting, dateLine, motivation, progress, pendingCount, todayResCount, newsThisMonth,
+      greeting, dateLine, motivation, progress, workday, pendingCount, todayResCount, newsThisMonth,
       myUpcoming, myRequests, hours, upcomingBirthdays, resourceTypePie,
       requestsByMonth, requestsYear, prevYear, nextYear, isCurrentYear,
       reservationsByWeek, chartMonthLabel, prevMonth, nextMonth, isCurrentMonth, chartMonth,

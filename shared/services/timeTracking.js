@@ -5,6 +5,8 @@
 // and works out the day: time worked, breaks, whether it was left open, and the difference with
 // the person's schedule. Days are Spain's calendar days (Europe/Madrid), whatever the device's zone.
 
+import { isSignatureComplete } from './policy.js';
+
 export const CLOCK_KINDS = {
   in: { label: 'Entrada', action: 'Fichar entrada', past: 'Entrada fichada' },
   break_start: { label: 'Inicio de descanso', action: 'Iniciar descanso', past: 'Descanso iniciado' },
@@ -188,6 +190,8 @@ export function mapSchedule(row) {
     isDefault: row.is_default === true,
     // Set: the personal schedule of that person (set_personal_schedule); null: shared
     employeeId: row.employee_id ?? null,
+    // A personal schedule the person no longer has (kept for the days it applied to)
+    archived: !!row.archived_at,
   };
 }
 
@@ -195,7 +199,149 @@ export function mapSchedule(row) {
 export function resolveSchedule(schedules, profile) {
   const list = Array.isArray(schedules) ? schedules : [];
   const own = profile?.workScheduleId && list.find((s) => s.id === profile.workScheduleId);
-  return own || list.find((s) => s.isDefault) || list[0] || FALLBACK_SCHEDULE;
+  // Never someone else's personal schedule as a fallback
+  return own || list.find((s) => s.isDefault) || list.find((s) => !s.employeeId && !s.archived) || FALLBACK_SCHEDULE;
+}
+
+/**
+ * Schedule history (supabase/migrations/20261202120000_schedule_history_holidays.sql): the hours of
+ * each schedule from a date (versions) and each person's schedule from a date (assignments). RLS
+ * gives an employee their own; RR. HH. everyone's. Resolves to { versions, assignments }, or
+ * { versions: [], assignments: [], missing: true } before the migration (today's schedule is then
+ * used for every day, as before).
+ */
+export async function fetchScheduleHistory(supabase, { employeeId } = {}) {
+  let assignments = supabase.from('work_schedule_assignments').select('employee_id, schedule_id, valid_from').order('valid_from');
+  if (employeeId) assignments = assignments.eq('employee_id', employeeId);
+  const [v, a] = await Promise.all([
+    supabase.from('work_schedule_versions').select('schedule_id, valid_from, days, tolerance_minutes').order('valid_from'),
+    assignments,
+  ]);
+  const error = v.error || a.error;
+  if (error) {
+    if (MISSING_TABLE.has(error.code)) return { versions: [], assignments: [], missing: true };
+    console.error('fetchScheduleHistory:', error);
+    return { versions: [], assignments: [], error };
+  }
+  return {
+    versions: v.data.map((r) => ({ scheduleId: r.schedule_id, validFrom: r.valid_from, days: r.days || {}, toleranceMinutes: r.tolerance_minutes ?? 10 })),
+    assignments: a.data.map((r) => ({ employeeId: r.employee_id, scheduleId: r.schedule_id, validFrom: r.valid_from })),
+  };
+}
+
+/**
+ * The schedule that applied to a person on a day: their assignment then, with that schedule's
+ * hours then. Without history for that day, their schedule today (resolveSchedule).
+ * Same rule as hr_private.schedule_on() in the database.
+ * Returns (profile, dayKey) => { id, name, days, toleranceMinutes }.
+ */
+export function makeScheduleResolver({ schedules = [], versions = [], assignments = [] } = {}) {
+  const latest = (list, dayKey) => {
+    let found = null;
+    for (const item of list) if (item.validFrom <= dayKey && (!found || item.validFrom >= found.validFrom)) found = item;
+    return found;
+  };
+  const byPerson = {};
+  for (const a of assignments) (byPerson[a.employeeId] ||= []).push(a);
+  const bySchedule = {};
+  for (const v of versions) (bySchedule[v.scheduleId] ||= []).push(v);
+  const cache = new Map();
+  return (profile, dayKey) => {
+    const key = `${profile?.id}|${dayKey}`;
+    if (cache.has(key)) return cache.get(key);
+    const current = resolveSchedule(schedules, profile);
+    const assigned = latest(byPerson[profile?.id] || [], dayKey);
+    const scheduleId = assigned?.scheduleId || current.id;
+    const base = schedules.find((s) => s.id === scheduleId) || current;
+    const version = latest(bySchedule[scheduleId] || [], dayKey);
+    const out = version ? { ...base, id: scheduleId, days: version.days, toleranceMinutes: version.toleranceMinutes } : base;
+    cache.set(key, out);
+    return out;
+  };
+}
+
+// ── Holidays ──────────────────────────────────────────────────────────────────────────────
+
+export const HOLIDAY_SCOPES = {
+  nacional: 'Nacional',
+  autonomico: 'Autonómico',
+  local: 'Local',
+  empresa: 'De empresa',
+};
+
+/** Easter Sunday of a year (Anonymous Gregorian algorithm), as YYYY-MM-DD. */
+export function easterSunday(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * Spain's national holidays of a year that no autonomous community replaces (Viernes Santo and
+ * the fixed-date ones). Regional and local ones, and those moved to a Monday when they fall on a
+ * Sunday, differ by place: RR. HH. adds them.
+ */
+export function nationalHolidays(year) {
+  const fixed = [
+    ['01-01', 'Año Nuevo'], ['05-01', 'Fiesta del Trabajo'], ['08-15', 'Asunción de la Virgen'],
+    ['10-12', 'Fiesta Nacional de España'], ['11-01', 'Todos los Santos'], ['12-06', 'Día de la Constitución'],
+    ['12-08', 'Inmaculada Concepción'], ['12-25', 'Navidad'],
+  ];
+  return [
+    ...fixed.map(([md, name]) => ({ date: `${year}-${md}`, name, scope: 'nacional' })),
+    { date: addDays(easterSunday(year), -2), name: 'Viernes Santo', scope: 'nacional' },
+  ].sort((x, y) => x.date.localeCompare(y.date));
+}
+
+const mapHoliday = (r) => ({ id: r.id, date: r.date, name: r.name, scope: r.scope || 'nacional' });
+
+/** Holidays between two day keys (both included). [] before the migration; null on failure. */
+export async function fetchHolidays(supabase, { from, to } = {}) {
+  let query = supabase.from('holidays').select('id, date, name, scope').order('date');
+  if (from) query = query.gte('date', from);
+  if (to) query = query.lte('date', to);
+  const { data, error } = await query;
+  if (error) {
+    if (MISSING_TABLE.has(error.code)) return [];
+    console.error('fetchHolidays:', error);
+    return null;
+  }
+  return data.map(mapHoliday);
+}
+
+/** { 'YYYY-MM-DD': 'Navidad' } for summarizeRange. */
+export const holidayMap = (holidays) => Object.fromEntries((holidays || []).map((h) => [h.date, h.name]));
+
+/** Adds holidays (RR. HH.); a date already there is left as it is. Resolves to { added } or { error }. */
+export async function addHolidays(supabase, list) {
+  const rows = (list || []).map((h) => ({ date: h.date, name: String(h.name || '').trim(), scope: h.scope || 'nacional' }));
+  if (!rows.length || rows.some((r) => !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || !r.name)) {
+    return { error: { userFacing: true, message: 'Cada festivo necesita una fecha y un nombre.' } };
+  }
+  const { data, error } = await supabase.from('holidays').upsert(rows, { onConflict: 'date', ignoreDuplicates: true }).select('id');
+  if (error) {
+    console.error('addHolidays:', error);
+    return { error };
+  }
+  return { added: (data || []).length };
+}
+
+export async function deleteHoliday(supabase, id) {
+  const { error } = await supabase.from('holidays').delete().eq('id', id);
+  if (error) console.error('deleteHoliday:', error);
+  return { error: error || null };
 }
 
 /** Minutes to work on a day by the schedule (0 on a day off). */
@@ -327,6 +473,48 @@ export function summarizeDay(entries, { now = new Date(), dayKey } = {}) {
   };
 }
 
+/**
+ * Today at a glance, for Inicio and the avatar ring (web and app): where the day stands from the
+ * real clock events against the schedule in force, instead of a fixed 08:00–17:00.
+ * Returns { state, label, hint, progress (0–100), workedMinutes, expectedMinutes, firstIn, allowed, slot }.
+ */
+export function workdayStatus(entries, schedule, { now = new Date(), holiday = null, dayOff = false } = {}) {
+  const today = madridDayKey(now);
+  const status = clockState(entries, now);
+  const day = summarizeDay((entries || []).filter((e) => madridDayKey(e.at) === today), { now, dayKey: today });
+  const slot = schedule?.days?.[weekdayOf(today)] || schedule?.days?.[String(weekdayOf(today))] || null;
+  const expected = holiday || dayOff ? 0 : expectedMinutes(schedule, today);
+  const worked = day.workedMinutes;
+  const progress = expected ? Math.min(100, (worked / expected) * 100) : status.state === 'done' ? 100 : 0;
+  let label;
+  let hint;
+  if (status.state === 'off') {
+    label = expected ? 'Sin fichar' : holiday ? 'Festivo' : 'Día libre';
+    hint = expected ? `Tu horario de hoy: ${slot.start}–${slot.end}` : holiday || (dayOff ? 'Día de asuntos propios' : 'Hoy no tienes jornada');
+  } else {
+    label = CLOCK_STATES[status.state].label;
+    const entry = status.firstIn ? `Entrada a las ${madridTime(status.firstIn.at)} · ` : '';
+    hint = status.state === 'done'
+      ? `${formatMinutes(worked)} trabajadas hoy`
+      : `${entry}${formatMinutes(worked)}${expected ? ` de ${formatMinutes(expected)}` : ''}`;
+  }
+  return {
+    state: status.state, label, hint, progress, workedMinutes: worked, expectedMinutes: expected,
+    firstIn: status.firstIn, allowed: status.allowed, slot,
+  };
+}
+
+// ── «Someone clocked» signal ───────────────────────────────────────────────────────────────
+// Fichaje tells Inicio and the avatar ring (web) or the Inicio card (app) to read today again.
+const clockListeners = new Set();
+export function onClockChange(fn) {
+  clockListeners.add(fn);
+  return () => clockListeners.delete(fn);
+}
+export function emitClockChange() {
+  clockListeners.forEach((fn) => { try { fn(); } catch { /* a listener's error is its own */ } });
+}
+
 /** Valid events grouped by Spain's day: { 'YYYY-MM-DD': [events] }. */
 export function groupByDay(entries) {
   const out = {};
@@ -340,19 +528,26 @@ export function groupByDay(entries) {
 
 /**
  * Days from `from` to `to` (both included) against the schedule, and their totals.
- * `daysOff`: day keys with nothing to work (approved personal days, holidays), and future days
+ * `daysOff`: day keys with nothing to work (approved personal days); `holidays`: { dayKey: name }.
+ * `scheduleFor(dayKey)`: the schedule in force each day (else `schedule` for all). Future days
  * expect nothing yet. A difference within the schedule's tolerance counts as on time.
  * Returns { days: [...], totals: { worked, expected, balance, overtime, missing, incompleteDays, workedDays } }.
  */
-export function summarizeRange(entries, { from, to, schedule = FALLBACK_SCHEDULE, now = new Date(), daysOff = [] } = {}) {
+export function summarizeRange(entries, {
+  from, to, schedule = FALLBACK_SCHEDULE, scheduleFor, now = new Date(), daysOff = [], holidays = {},
+} = {}) {
   const groups = groupByDay(entries);
   const off = new Set(daysOff);
   const today = madridDayKey(now);
-  const tolerance = Number(schedule?.toleranceMinutes) || 0;
   const days = dayRange(from, to).map((key) => {
+    // The schedule in force that day (makeScheduleResolver), or one for the whole range
+    const daySchedule = (scheduleFor && scheduleFor(key)) || schedule;
+    const tolerance = Number(daySchedule?.toleranceMinutes) || 0;
+    const holiday = holidays?.[key] || null;
+    if (holiday) off.add(key);
     const summary = summarizeDay(groups[key] || [], { now, dayKey: key });
     const future = key > today;
-    const expected = future || off.has(key) ? 0 : expectedMinutes(schedule, key);
+    const expected = future || off.has(key) ? 0 : expectedMinutes(daySchedule, key);
     // Today only counts against the schedule once the person has clocked out: before that (not
     // clocked in yet, or still working) the day is in progress, not short
     const counts = !future && (key !== today || (summary.events.length > 0 && !summary.open));
@@ -364,6 +559,7 @@ export function summarizeRange(entries, { from, to, schedule = FALLBACK_SCHEDULE
       diffMinutes: diff,
       counts,
       dayOff: off.has(key),
+      holiday,
       future,
       // A working day in the past with no clock event at all
       missing: counts && key !== today && expected > 0 && summary.events.length === 0 && !off.has(key),
@@ -587,7 +783,7 @@ export async function assignWorkSchedule(supabase, employeeId, scheduleId, { had
  * the shared schedules: creates or updates their personal schedule and assigns it. `days` uses the
  * same shape as work_schedules.days. Resolves to { id } or { error }.
  */
-export async function setPersonalSchedule(supabase, employeeId, days, toleranceMinutes) {
+export async function setPersonalSchedule(supabase, employeeId, days, toleranceMinutes, validFrom) {
   const problem = scheduleError(days);
   if (problem) return { error: { userFacing: true, message: problem } };
   if (!Object.keys(days || {}).length) return { error: { userFacing: true, message: 'Marca al menos un día de trabajo.' } };
@@ -595,6 +791,8 @@ export async function setPersonalSchedule(supabase, employeeId, days, toleranceM
     p_employee: employeeId,
     p_days: days,
     p_tolerance: toleranceMinutes == null || toleranceMinutes === '' ? null : Number(toleranceMinutes),
+    // From today unless RR. HH. picks a later day (programmed change)
+    ...(validFrom ? { p_valid_from: validFrom } : {}),
   });
   if (error) {
     console.error('setPersonalSchedule:', error);
@@ -624,3 +822,121 @@ export function scheduleSummary(schedule) {
     ? groups.map((g) => `${g.from.short}${g.to.day !== g.from.day ? `–${g.to.short}` : ''} ${g.text}`).join(' · ')
     : 'Sin días de trabajo';
 }
+
+// ── Programmed schedule changes ───────────────────────────────────────────────────────────
+
+/**
+ * New hours for a shared schedule from a day (today or later). Today: the schedule changes now;
+ * later: the change waits in the history and applies itself that day. Resolves to { error }.
+ */
+export async function changeWorkSchedule(supabase, { id, days, toleranceMinutes, validFrom }) {
+  const problem = scheduleError(days);
+  if (problem) return { error: { userFacing: true, message: problem } };
+  const { error } = await supabase.rpc('change_work_schedule', {
+    p_schedule: id, p_days: days, p_tolerance: Number(toleranceMinutes) || 0, p_valid_from: validFrom || null,
+  });
+  if (error) console.error('changeWorkSchedule:', error);
+  return { error: error || null };
+}
+
+/**
+ * Changes waiting for a later day: { schedules: { scheduleId: [{ validFrom, days }] }, people: { employeeId: [{ validFrom, scheduleId }] } }.
+ */
+export function pendingScheduleChanges({ versions = [], assignments = [] } = {}, today = madridDayKey()) {
+  const schedules = {};
+  for (const v of versions) if (v.validFrom > today) (schedules[v.scheduleId] ||= []).push(v);
+  const people = {};
+  for (const a of assignments) if (a.validFrom > today) (people[a.employeeId] ||= []).push(a);
+  for (const list of [...Object.values(schedules), ...Object.values(people)]) list.sort((x, y) => x.validFrom.localeCompare(y.validFrom));
+  return { schedules, people };
+}
+
+/** «lunes, 8 de diciembre» */
+export const longDayLabel = (dayKey) => new Date(`${dayKey}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+
+// ── A day as a timeline ────────────────────────────────────────────────────────────────────
+
+/**
+ * The day's stretches for a timeline: [{ kind: 'work' | 'break' | 'stop' | 'stopWork', from, to, open }]
+ * (ISO instants; an open one ends at `now` today). Events out of order are skipped, as in summarizeDay.
+ */
+export function daySegments(entries, { now = new Date(), dayKey } = {}) {
+  const events = (entries || []).filter((e) => !e.voided).sort(byTime);
+  const key = dayKey || (events[0] ? madridDayKey(events[0].at) : madridDayKey(now));
+  const out = [];
+  let state = 'off';
+  let since = null;
+  const close = (at) => { if (since) out.push({ kind: state === 'working' ? 'work' : state, from: since, to: at, open: false }); };
+  for (const e of events) {
+    if (e.kind === 'in' && state === 'off') { state = 'working'; since = e.at; }
+    else if (e.kind === 'break_start' && state === 'working') { close(e.at); state = 'break'; since = e.at; }
+    else if (e.kind === 'stop_start' && state === 'working') { close(e.at); state = e.stopType === 'work' ? 'stopWork' : 'stop'; since = e.at; }
+    else if ((e.kind === 'break_end' && state === 'break') || (e.kind === 'stop_end' && (state === 'stop' || state === 'stopWork'))) { close(e.at); state = 'working'; since = e.at; }
+    else if (e.kind === 'out' && state !== 'off') { close(e.at); state = 'off'; since = null; }
+  }
+  if (state !== 'off' && since && key === madridDayKey(now)) {
+    out.push({ kind: state === 'working' ? 'work' : state, from: since, to: now.toISOString(), open: true });
+  }
+  return out;
+}
+
+/** Minutes after midnight (Spain) of an instant, for placing it on a day's timeline. */
+export function madridMinutes(at) {
+  const [h, m] = madridTime(at).split(':').map(Number);
+  return h * 60 + m;
+}
+
+// ── Monthly sign-off ───────────────────────────────────────────────────────────────────────
+
+const mapSignoff = (r) => ({
+  id: r.id,
+  employeeId: r.employee_id,
+  month: r.month,
+  signedAt: r.signed_at,
+  signerName: r.signer_name,
+  strokes: r.signature || null, // the signature as strokes (SignatureView draws them)
+  summary: r.summary || {},
+  source: r.source,
+  outdated: !!r.outdated_at,
+  outdatedAt: r.outdated_at || null,
+});
+
+/**
+ * Signed months: the person's own (RLS), or everyone's for RR. HH. `month` (YYYY-MM-01) narrows it.
+ * `withSignature` brings the signature image (only when it is going to be shown or printed).
+ * [] before the migration; null on failure.
+ */
+export async function fetchMonthSignoffs(supabase, { employeeId, month, withSignature = false } = {}) {
+  let query = supabase.from('time_month_signoffs')
+    .select(`id, employee_id, month, signed_at, signer_name, summary, source, outdated_at${withSignature ? ', signature' : ''}`)
+    .order('month', { ascending: false });
+  if (employeeId) query = query.eq('employee_id', employeeId);
+  if (month) query = query.eq('month', month);
+  const { data, error } = await query;
+  if (error) {
+    if (MISSING_TABLE.has(error.code)) return [];
+    console.error('fetchMonthSignoffs:', error);
+    return null;
+  }
+  return data.map(mapSignoff);
+}
+
+/**
+ * The person signs their record of a month already over. The server works out the summary from
+ * the clock events and refuses a month with incomplete days. Resolves to { signoff } or { error }.
+ */
+export async function signTimeMonth(supabase, { month, strokes, signerName, source = 'web' }) {
+  if (!isSignatureComplete(strokes)) return { error: { userFacing: true, message: 'Firma en el recuadro como lo harías en papel.' } };
+  if (String(signerName || '').trim().length < 2) return { error: { userFacing: true, message: 'Escribe tu nombre completo para firmar.' } };
+  const { data, error } = await supabase.rpc('sign_time_month', {
+    p_month: month, p_strokes: strokes, p_signer_name: String(signerName).trim(), p_source: source,
+  });
+  if (error) {
+    console.error('signTimeMonth:', error);
+    return { error };
+  }
+  return { signoff: mapSignoff(Array.isArray(data) ? data[0] : data) };
+}
+
+/** A month can be signed once it is over (and every later day of it is closed). */
+export const canSignMonth = (monthKey, today = madridDayKey()) => monthEnd(monthKey) < today;

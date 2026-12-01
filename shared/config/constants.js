@@ -32,6 +32,7 @@ export const ENTITY_NAV_MAP = {
   document: 'profile',
   hour_compensation: 'horas',
   time_correction: 'fichaje',
+  clock_reminder: 'fichaje',
   reservation: 'reservations',
   personal_day: 'requests',
   news: 'news',

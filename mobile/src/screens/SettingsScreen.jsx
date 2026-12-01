@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Linking, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import Constants from 'expo-constants';
-import { UsersRound, Newspaper, FileText, Bell, BellRing, ChevronRight, ShieldCheck, Building2, Send, Timer, LogOut, UserCog, Moon, Sun, SunMoon, Lock } from 'lucide-react-native';
+import { UsersRound, Newspaper, FileText, Bell, BellRing, ChevronRight, ShieldCheck, Building2, Send, Timer, LogOut, UserCog, Moon, Sun, SunMoon, Lock, Clock } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
@@ -23,7 +23,7 @@ import { usePendingApprovals } from '../hooks/usePendingApprovals';
 import { biometricSupport, authenticate } from '../services/biometrics';
 import { Notifications, isAndroidExpoGo, lastPushRegistration } from '../services/pushNotifications';
 import { supabase } from '../lib/supabase';
-import { NOTIFICATION_CATEGORIES, allNotificationsEnabled, fetchNotificationPreferences, setAllNotificationPreferences } from '@shared/services/notifications.js';
+import { NOTIFICATION_CATEGORIES, allNotificationsEnabled, fetchNotificationPreferences, setAllNotificationPreferences, setNotificationPreference } from '@shared/services/notifications.js';
 
 function MenuRow({ icon, tone = 'accent', label, value, valueColor, badge, onPress, last, children }) {
   const { colors } = useTheme();
@@ -84,6 +84,19 @@ export default function SettingsScreen() {
     });
     return () => { active = false; };
   }, [user?.id]);
+
+  // Clock reminders alone («¿Has fichado la entrada?»), without silencing the rest
+  const toggleClockReminders = async (enabled) => {
+    if (prefsBusy || !notifPrefs) return;
+    setPrefsBusy(true);
+    try {
+      const { error } = await setNotificationPreference(supabase, user.id, 'clock', enabled);
+      if (error) toast.error('No se ha podido guardar', 'Revisa tu conexión e inténtalo de nuevo.');
+      else setNotifPrefs((p) => ({ ...p, clock: enabled }));
+    } finally {
+      setPrefsBusy(false);
+    }
+  };
 
   const toggleAllNotifications = async (enabled) => {
     if (prefsBusy || !notifPrefs) return;
@@ -170,7 +183,8 @@ export default function SettingsScreen() {
             <MenuRow icon={UserCog} tone="purple" label="Usuarios" onPress={() => navigation.navigate('AdminUsers')} />
             <MenuRow icon={Building2} tone="teal" label="Salas y flota" onPress={() => navigation.navigate('AdminResources')} />
             <MenuRow icon={Send} tone="amber" label="Documentos enviados" onPress={() => navigation.navigate('AdminDocuments')} />
-            <MenuRow icon={Timer} tone="green" label="Horas del equipo" onPress={() => navigation.navigate('AdminHours')} last />
+            <MenuRow icon={Clock} tone="accent" label="Fichaje del equipo" value="Hoy, horarios y festivos" onPress={() => navigation.navigate('AdminFichaje')} />
+            <MenuRow icon={Timer} tone="green" label="Tiempo a compensar del equipo" onPress={() => navigation.navigate('AdminHours')} last />
           </GlassCard>
         </View>
       ) : null}
@@ -202,11 +216,13 @@ export default function SettingsScreen() {
             valueColor={pushStatus === 'denied' ? colors.dangerFg : undefined} onPress={handlePushPress} />
           {notifPrefs ? (
             <View style={{ borderBottomWidth: 1, borderBottomColor: colors.divider }}>
-              <SwitchRow title="Todas las notificaciones" subtitle={prefsBusy ? 'Guardando preferencias…' : 'Solicitudes, reservas, horas, documentos, noticias y eventos. Los avisos seguirán en la campana.'}
+              <SwitchRow title="Todas las notificaciones" subtitle={prefsBusy ? 'Guardando preferencias…' : 'Solicitudes, reservas, tiempo a compensar, fichaje, documentos, noticias y eventos. Los avisos seguirán en la campana.'}
                 disabled={prefsBusy} value={allNotificationsEnabled(notifPrefs)} onValueChange={toggleAllNotifications} />
               {!allNotificationsEnabled(notifPrefs) && NOTIFICATION_CATEGORIES.some(({ id }) => notifPrefs[id] !== false) ? (
                 <T size={12.5} color={colors.text3} style={{ paddingHorizontal: 14, paddingBottom: 12 }}>Algunas estaban silenciadas. Activa este control para recibirlas todas.</T>
               ) : null}
+              <SwitchRow title="Recordatorios de fichaje" subtitle="«¿Has fichado la entrada?» y «¿Has fichado la salida?», 30 min después de tu horario"
+                disabled={prefsBusy} value={notifPrefs.clock !== false} onValueChange={toggleClockReminders} />
             </View>
           ) : <T size={12.5} color={colors.text3} style={{ padding: 14 }}>{prefsError || 'Cargando preferencias…'}</T>}
           <MenuRow icon={Lock} tone="neutral" label="Pausar sesión por inactividad" last>

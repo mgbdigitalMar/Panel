@@ -145,7 +145,7 @@ export default function AdminDesk({
         { value: 'rooms', label: 'Salas', icon: Building, count: rooms.length },
         { value: 'vehicles', label: 'Vehículos', icon: Car, count: vehicles.length },
         { value: 'documents', label: 'Documentos', icon: FileText, count: documents.length },
-        { value: 'bolsahoras', label: 'Bolsa de horas', icon: Timer, count: pendingHours, alert: pendingHours > 0 },
+        { value: 'bolsahoras', label: 'Tiempo a compensar', icon: Timer, count: pendingHours, alert: pendingHours > 0 },
         { value: 'departments', label: 'Departamentos', icon: Layers },
         { value: 'audit', label: 'Historial', icon: History },
       ]} />

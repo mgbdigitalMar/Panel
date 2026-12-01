@@ -12,13 +12,13 @@ const SOURCE = { web: 'web', app: 'app', correction: 'corregido' };
  * Today's clock events as a timeline (corrected ones struck through, never hidden) and this week
  * as bars: time worked against the schedule's line, so a short or long day is seen at a glance.
  */
-export default function TodayCard({ entries, schedule, daysOff, onCorrect }) {
+export default function TodayCard({ entries, schedule, scheduleFor, holidays, daysOff, onCorrect }) {
   const today = madridDayKey();
   const monday = weekStart(today);
   const todays = (entries || []).filter((e) => madridDayKey(e.at) === today).sort((a, b) => new Date(a.at) - new Date(b.at));
   const { days, totals } = useMemo(
-    () => summarizeRange(entries || [], { from: monday, to: addDays(monday, 6), schedule, daysOff }),
-    [entries, monday, schedule, daysOff],
+    () => summarizeRange(entries || [], { from: monday, to: addDays(monday, 6), schedule, scheduleFor, holidays, daysOff }),
+    [entries, monday, schedule, scheduleFor, holidays, daysOff],
   );
   const scale = Math.max(60, ...days.map((d) => Math.max(d.workedMinutes, d.expectedMinutes)));
 

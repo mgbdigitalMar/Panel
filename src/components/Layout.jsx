@@ -16,7 +16,10 @@ import { LiveToastContainer } from './LiveToastContainer';
 import { ConnectionStatus } from './ConnectionStatus';
 import { IdleWarning } from './IdleWarning';
 import { todayKey } from '../utils/format';
-import { workdayProgress } from '../utils/workday';
+import { useMyWorkday } from '../hooks/useMyWorkday';
+import { supabase } from '../utils/supabase';
+import { clockEvent, emitClockChange, madridTime } from '../../shared/services/timeTracking.js';
+import { toUserMessage } from '../../shared/utils/errors.js';
 import { EASE, SPRING, DUR, TAB_SHIFT } from '../motion/tokens';
 import { LIQUID_PAUSE_EVENT } from '../glass/liquidRefraction';
 import { loadPage } from '../pageLoaders';
@@ -155,7 +158,7 @@ export default function Layout({ children }) {
   const { openAssistant } = useAssistant();
   const location = useLocation();
   const page = location.pathname.replace('/', '') || 'dashboard';
-  const { liveNotifs = [], notifications = [], unreadCount = 0, notifHasMore, loadMoreNotifications, markNotifRead, markAllNotifsRead } = useNotifs();
+  const { liveNotifs = [], notifications = [], unreadCount = 0, notifHasMore, loadMoreNotifications, markNotifRead, markAllNotifsRead, announce } = useNotifs();
   const { onboardingDocUrl } = useDocuments();
   const { requests = [] } = useRequests();
   const { reservations = [] } = useReservations();
@@ -194,6 +197,8 @@ export default function Layout({ children }) {
   const retryLoad = async () => { setRetrying(true); try { await refresh?.(); } finally { setRetrying(false); } };
 
   const now = useClock();
+  // Today from the real clock events: the avatar ring and the header's workday figure
+  const workday = useMyWorkday();
   const clockStr = now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
   const today = todayKey(now);
   const isDark = theme === 'dark';
@@ -285,6 +290,8 @@ export default function Layout({ children }) {
     const isTyping = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
     let gPending = false;
     let gTimer;
+    let fPending = false;
+    let fTimer;
 
     const onKey = (e) => {
       // Ctrl/⌘ K works everywhere, even while typing
@@ -307,16 +314,39 @@ export default function Layout({ children }) {
         }
         return;
       }
+      // F then E: clock in from anywhere when not clocked in yet; otherwise Fichaje opens
+      // (clocking out stays a deliberate press there)
+      if (fPending) {
+        fPending = false;
+        clearTimeout(fTimer);
+        if (e.key.toLowerCase() === 'e') {
+          e.preventDefault();
+          if (workday.loaded && workday.state === 'off' && workday.expectedMinutes > 0) {
+            clockEvent(supabase, 'in', { source: 'web' }).then((res) => {
+              if (res.error) { announce?.('❌', toUserMessage(res.error), 7000); return; }
+              announce?.('✅', `Entrada fichada a las ${madridTime(res.entry.at)}.`);
+              emitClockChange();
+            });
+          } else {
+            handleNavigate('fichaje');
+          }
+        }
+        return;
+      }
       if (e.key === '/') { e.preventDefault(); setCmdOpen(true); return; }
       if (e.key === '?') { e.preventDefault(); setShortcutsOpen(true); return; }
       if (e.key.toLowerCase() === 'g') {
         gPending = true;
         gTimer = setTimeout(() => { gPending = false; }, 1200);
       }
+      if (e.key.toLowerCase() === 'f') {
+        fPending = true;
+        fTimer = setTimeout(() => { fPending = false; }, 1200);
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); clearTimeout(gTimer); };
-  }, [handleNavigate, user?.role]);
+    return () => { window.removeEventListener('keydown', onKey); clearTimeout(gTimer); clearTimeout(fTimer); };
+  }, [handleNavigate, user?.role, workday.loaded, workday.state, workday.expectedMinutes, announce]);
 
   const handleMarkAllRead = () => markAllNotifsRead?.(user?.id);
   const meta = PAGE_META[page];
@@ -407,12 +437,12 @@ export default function Layout({ children }) {
           clockStr={clockStr}
           bell={bellNode}
           avatar={(
-            <ProfileRing progress={workdayProgress(now)} size={46}>
+            <ProfileRing progress={workday.progress} size={46}>
               <Avatar initials={user?.avatar || '??'} src={user?.avatarUrl} size={38} />
             </ProfileRing>
           )}
           user={user}
-          workday={Math.round(workdayProgress(now))}
+          workday={Math.round(workday.progress)}
           upcomingCount={myUpcoming.length}
           openRequests={myOpenRequests}
           onLogout={() => logout()}

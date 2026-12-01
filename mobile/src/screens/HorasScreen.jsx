@@ -156,7 +156,7 @@ export default function HorasScreen() {
     <Screen tabBarSpace onRefresh={onRefresh} refreshing={refreshing}>
       <TopBar />
       <Header
-        title="Horas"
+        title="Tiempo a compensar"
         right={(
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             {user?.role === 'admin' ? <IconButton icon={Users} onPress={() => navigation.navigate('AdminHours')} accessibilityLabel="Horas del equipo" /> : null}

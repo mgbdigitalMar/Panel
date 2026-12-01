@@ -28,7 +28,7 @@ function useNow() {
  * (it is taken off Tiempo a compensar) or for work (it counts as worked) and why.
  * The time of each event is the server's, never this device's.
  */
-export default function ClockCard({ entries, schedule, onClock, busy, error, unavailable }) {
+export default function ClockCard({ entries, schedule, holiday, onClock, onRetry, busy, error, unavailable }) {
   const now = useNow();
   const reduce = useReducedMotion();
   const [noteOpen, setNoteOpen] = useState(false);
@@ -40,7 +40,7 @@ export default function ClockCard({ entries, schedule, onClock, busy, error, una
   const today = madridDayKey(now);
   const status = clockState(entries, now);
   const day = summarizeDay((entries || []).filter((e) => madridDayKey(e.at) === today), { now, dayKey: today });
-  const expected = expectedMinutes(schedule, today);
+  const expected = holiday ? 0 : expectedMinutes(schedule, today);
   const pct = expected ? Math.min(100, Math.round((day.workedMinutes / expected) * 100)) : 0;
   const state = CLOCK_STATES[status.state];
   const stopping = status.state === 'stop';
@@ -101,6 +101,8 @@ export default function ClockCard({ entries, schedule, onClock, busy, error, una
             : 'Cuenta como tiempo trabajado.'}</span>
         </div>
       )}
+
+      {holiday && <p className={styles.progressText}>Hoy es festivo: {holiday}.</p>}
 
       {expected > 0 && !stopping && (
         <>
@@ -171,7 +173,16 @@ export default function ClockCard({ entries, schedule, onClock, busy, error, una
         </>
       )}
 
-      {error && !unavailable && <p className={styles.clockError} role="alert">{error}</p>}
+      {error && !unavailable && (
+        <div className={styles.clockError} role="alert">
+          <p style={{ margin: 0 }}>{error}</p>
+          {onRetry && (
+            <button type="button" className={`${styles.clockBtn} ${styles.clockBtnPrimary}`} style={{ marginTop: 10 }} onClick={onRetry} disabled={!!busy}>
+              <RotateCcw size={18} aria-hidden="true" />{busy ? 'Reintentando…' : 'Reintentar'}
+            </button>
+          )}
+        </div>
+      )}
 
       <AnimatePresence>
         {done && (

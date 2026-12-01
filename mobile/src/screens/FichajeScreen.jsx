@@ -3,14 +3,16 @@
 // schedule, and corrections. The server sets every time (shared/services/timeTracking.js).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, View } from 'react-native';
-import { LogIn, LogOut, Coffee, Play, PenLine, Check, X, Undo2, Clock, ChevronLeft, ChevronRight, PauseCircle, RotateCcw, PiggyBank } from 'lucide-react-native';
-import { toUserMessage } from '@shared/utils/errors.js';
+import { LogIn, LogOut, Coffee, Play, PenLine, Check, X, Undo2, Clock, ChevronLeft, ChevronRight, PauseCircle, RotateCcw, PiggyBank, UsersRound } from 'lucide-react-native';
+import { useNavigation } from '@react-navigation/native';
+import { toUserMessage, classifyError } from '@shared/utils/errors.js';
 import {
   CLOCK_KINDS, CLOCK_STATES, CORRECTION_KINDS, CORRECTION_STATUS, FALLBACK_SCHEDULE, STOP_TYPES, stopError,
   bankOvertime, bankedOvertimeDays,
-  clockEvent, clockState, summarizeDay, summarizeRange, expectedMinutes, resolveSchedule,
+  clockEvent, clockState, summarizeDay, summarizeRange, expectedMinutes,
   fetchTimeEntries, fetchTimeCorrections, fetchWorkSchedules, requestTimeCorrection, reviewTimeCorrection, cancelTimeCorrection,
   formatMinutes, madridDayKey, madridTime, madridInstant, monthStart, monthEnd, addDays, weekStart,
+  fetchScheduleHistory, makeScheduleResolver, fetchHolidays, holidayMap, emitClockChange,
 } from '@shared/services/timeTracking.js';
 import { supabase } from '../lib/supabase';
 import { useTheme } from '../context/ThemeContext';
@@ -44,12 +46,12 @@ function useNow() {
 }
 
 /** The clock on the brand panel. Only this part re-renders every second. */
-function ClockPanel({ entries, schedule, onClock, busy, error, unavailable }) {
+function ClockPanel({ entries, schedule, holiday, onClock, onRetry, busy, error, unavailable }) {
   const now = useNow();
   const today = madridDayKey(now);
   const status = clockState(entries, now);
   const day = summarizeDay((entries || []).filter((e) => madridDayKey(e.at) === today), { now, dayKey: today });
-  const expected = expectedMinutes(schedule, today);
+  const expected = holiday ? 0 : expectedMinutes(schedule, today);
   const pct = expected ? Math.min(100, (day.workedMinutes / expected) * 100) : 0;
 
   return (
@@ -121,6 +123,13 @@ function ClockPanel({ entries, schedule, onClock, busy, error, unavailable }) {
             );
           })}
           {error ? <T size={13.5} weight="semibold" color="#FECDD3" accessibilityRole="alert">{error}</T> : null}
+          {onRetry ? (
+            <PressScale haptic="medium" disabled={!!busy} onPress={onRetry} accessibilityRole="button" accessibilityLabel="Reintentar el fichaje"
+              style={{ minHeight: 48, borderRadius: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#FFFFFF' }}>
+              <RotateCcw size={18} color={BRAND.navy} strokeWidth={2.2} />
+              <T size={15} weight="bold" color={BRAND.navy}>{busy ? 'Reintentando…' : 'Reintentar'}</T>
+            </PressScale>
+          ) : null}
         </View>
       )}
     </BrandPanel>
@@ -131,30 +140,26 @@ function ClockPanel({ entries, schedule, onClock, busy, error, unavailable }) {
 function CorrectionSheet({ visible, onClose, dayKey, employeeId, isAdmin, onDone }) {
   const { colors } = useTheme();
   const today = madridDayKey();
+  // Fresh on every opening: the screen remounts it with a new `key`
   const [day, setDay] = useState(dayKey || today);
   const [kind, setKind] = useState('out');
   const [time, setTime] = useState('');
   const [target, setTarget] = useState('');
   const [reason, setReason] = useState('');
-  const [dayEntries, setDayEntries] = useState(undefined);
+  const [loaded, setLoaded] = useState({ day: null, rows: undefined });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!visible) return;
-    setDay(dayKey || today); setKind('out'); setTime(''); setTarget(''); setReason(''); setError('');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, dayKey]);
-
-  useEffect(() => {
     if (!visible || !day) return undefined;
     let live = true;
-    setDayEntries(undefined);
     fetchTimeEntries(supabase, { employeeId, from: day, to: day }).then((res) => {
-      if (live) setDayEntries(res.error ? null : res.rows.filter((e) => !e.voided));
+      if (live) setLoaded({ day, rows: res.error ? null : res.rows.filter((e) => !e.voided) });
     });
     return () => { live = false; };
   }, [visible, day, employeeId]);
+  // undefined while the chosen day's events load
+  const dayEntries = loaded.day === day ? loaded.rows : undefined;
 
   const isVoid = kind === 'void';
   const submit = async () => {
@@ -218,7 +223,7 @@ function StopSheet({ visible, onClose, onStart, busy }) {
   const [type, setType] = useState('');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { if (visible) { setType(''); setReason(''); setError(''); } }, [visible]);
+  // Fresh on every opening: the screen remounts it with a new `key`
 
   const submit = async () => {
     const problem = stopError(type, reason);
@@ -249,6 +254,7 @@ function StopSheet({ visible, onClose, onStart, busy }) {
 
 export default function FichajeScreen() {
   const { colors } = useTheme();
+  const navigation = useNavigation();
   const toast = useToast();
   const { user, employees = [] } = useAuth();
   const { personalDays = [], hourCompensations = [] } = useData();
@@ -256,9 +262,13 @@ export default function FichajeScreen() {
   const today = madridDayKey();
 
   const [schedules, setSchedules] = useState([FALLBACK_SCHEDULE]);
+  const [history, setHistory] = useState({ versions: [], assignments: [] });
+  const [holidays, setHolidays] = useState({});
   const [recent, setRecent] = useState({ rows: [], state: 'loading', missing: false });
   const [month, setMonth] = useState(monthStart(today));
-  const [monthData, setMonthData] = useState({ rows: [], state: 'loading' });
+  const [monthData, setMonthData] = useState({ month: null, rows: [], state: 'loading' });
+  const [sheetKey, setSheetKey] = useState(0);
+  const [stopKey, setStopKey] = useState(0);
   const [corrections, setCorrections] = useState({ rows: [], state: 'loading' });
   const [pending, setPending] = useState([]);
   const [busy, setBusy] = useState(null);
@@ -270,42 +280,59 @@ export default function FichajeScreen() {
   const [reviewBusy, setReviewBusy] = useState(null);
   const [stopOpen, setStopOpen] = useState(false);
   const [banking, setBanking] = useState(null);
+  const [failed, setFailed] = useState(null);
 
-  const loadRecent = useCallback(async () => {
-    if (!user?.id) return;
-    const res = await fetchTimeEntries(supabase, { employeeId: user.id, from: weekStart(today), to: today });
-    setRecent(res.error ? (p) => ({ ...p, state: 'error', missing: !!res.missing }) : { rows: res.rows, state: 'ready', missing: false });
-  }, [user?.id, today]);
-  const loadMonth = useCallback(async () => {
-    if (!user?.id) return;
-    setMonthData((p) => ({ ...p, state: 'loading' }));
-    const res = await fetchTimeEntries(supabase, { employeeId: user.id, from: month, to: monthEnd(month) });
-    setMonthData(res.error ? { rows: [], state: 'error' } : { rows: res.rows, state: 'ready' });
-  }, [user?.id, month]);
-  const loadCorrections = useCallback(async () => {
-    if (!user?.id) return;
-    const res = await fetchTimeCorrections(supabase, { employeeId: user.id, limit: 30 });
-    setCorrections(res.error ? { rows: [], state: 'error' } : { rows: res.rows, state: 'ready' });
-    if (isAdmin) {
-      const all = await fetchTimeCorrections(supabase, { status: 'pending' });
-      if (!all.error) setPending(all.rows);
-    }
-  }, [user?.id, isAdmin]);
-  const loadAll = useCallback(() => Promise.all([
-    fetchWorkSchedules(supabase).then((l) => { if (l?.length) setSchedules(l); }),
-    loadRecent(), loadMonth(), loadCorrections(),
-  ]), [loadRecent, loadMonth, loadCorrections]);
+  const userId = user?.id;
+  // Everything is read inside the effects below; bumping `reload` reads it again
+  const [reload, setReload] = useState(0);
+  const refreshAll = () => setReload((n) => n + 1);
 
-  useEffect(() => { loadAll(); }, [loadAll]);
+  useEffect(() => {
+    if (!userId) return undefined;
+    let live = true;
+    Promise.all([
+      fetchWorkSchedules(supabase),
+      // Each day with the schedule it had, and the holidays
+      fetchScheduleHistory(supabase, { employeeId: userId }),
+      fetchHolidays(supabase),
+      fetchTimeEntries(supabase, { employeeId: userId, from: weekStart(today), to: today }),
+      fetchTimeCorrections(supabase, { employeeId: userId, limit: 30 }),
+      isAdmin ? fetchTimeCorrections(supabase, { status: 'pending' }) : Promise.resolve(null),
+    ]).then(([list, hist, days, week, mine, team]) => {
+      if (!live) return;
+      if (list?.length) setSchedules(list);
+      if (!hist.error) setHistory({ versions: hist.versions, assignments: hist.assignments });
+      if (days) setHolidays(holidayMap(days));
+      setRecent((p) => (week.error ? { ...p, state: 'error', missing: !!week.missing } : { rows: week.rows, state: 'ready', missing: false }));
+      setCorrections(mine.error ? { rows: [], state: 'error' } : { rows: mine.rows, state: 'ready' });
+      if (team && !team.error) setPending(team.rows);
+      setRefreshing(false);
+    });
+    return () => { live = false; };
+  }, [userId, today, isAdmin, reload]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    let live = true;
+    fetchTimeEntries(supabase, { employeeId: userId, from: month, to: monthEnd(month) }).then((res) => {
+      if (live) setMonthData(res.error ? { month, rows: [], state: 'error' } : { month, rows: res.rows, state: 'ready' });
+    });
+    return () => { live = false; };
+  }, [userId, month, reload]);
+
   useEffect(() => {
     // Clocked on the web meanwhile: catch up when the app comes back
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') { loadRecent(); loadMonth(); loadCorrections(); } });
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') refreshAll(); });
     return () => sub.remove();
-  }, [loadRecent, loadMonth, loadCorrections]);
+  }, []);
 
-  const schedule = useMemo(() => resolveSchedule(schedules, user), [schedules, user]);
-  const daysOff = useMemo(() => personalDays.filter((p) => p.status === 'approved' && String(p.employeeId) === String(user?.id)).map((p) => p.date), [personalDays, user?.id]);
-  const { days, totals } = useMemo(() => summarizeRange(monthData.rows, { from: month, to: monthEnd(month), schedule, daysOff }), [monthData.rows, month, schedule, daysOff]);
+  const resolver = useMemo(() => makeScheduleResolver({ schedules, ...history }), [schedules, history]);
+  const schedule = useMemo(() => resolver(user, today), [resolver, user, today]);
+  const scheduleFor = useCallback((day) => resolver(user, day), [resolver, user]);
+  const daysOff = useMemo(() => personalDays.filter((p) => p.status === 'approved' && String(p.employeeId) === String(userId)).map((p) => p.date), [personalDays, userId]);
+  // The month on screen is still loading while the rows are those of another month
+  const monthState = monthData.month === month ? monthData.state : 'loading';
+  const { days, totals } = useMemo(() => summarizeRange(monthData.month === month ? monthData.rows : [], { from: month, to: monthEnd(month), schedule, scheduleFor, holidays, daysOff }), [monthData, month, schedule, scheduleFor, holidays, daysOff]);
   const shown = days.filter((d) => !d.future && (d.events.length || d.expectedMinutes)).reverse();
   const todays = recent.rows.filter((e) => madridDayKey(e.at) === today).sort((a, b) => new Date(a.at) - new Date(b.at));
 
@@ -316,22 +343,32 @@ export default function FichajeScreen() {
     const res = await clockEvent(supabase, kind, { source: 'app', ...opts });
     setBusy(null);
     if (res.error) {
-      setClockError(toUserMessage(res.error));
-      toast.error(toUserMessage(res.error));
-      loadRecent();
+      // Without connection nothing is saved (the server sets the time): it can be retried
+      const offline = classifyError(res.error) === 'network';
+      setFailed(offline ? { kind, opts } : null);
+      const message = offline
+        ? `Sin conexión: no se ha podido ${CLOCK_KINDS[kind].action.toLocaleLowerCase('es')}. No se ha guardado nada; reinténtalo cuando vuelva la conexión.`
+        : toUserMessage(res.error);
+      setClockError(message);
+      toast.error(offline ? 'Sin conexión' : message, offline ? 'El fichaje no se ha guardado.' : undefined);
+      refreshAll();
       return false;
     }
+    setFailed(null);
     toast.success(`${CLOCK_KINDS[kind].past} a las ${madridTime(res.entry.at)}`,
       res.entry.hourCompensationId != null ? 'La parada se ha anotado en Tiempo a compensar.' : undefined);
     setRecent((p) => ({ ...p, rows: [...p.rows, res.entry], state: 'ready' }));
-    if (month === monthStart(today)) loadMonth();
+    if (month === monthStart(today)) refreshAll();
+    emitClockChange(); // Inicio follows at once
     return true;
   };
   // A stop asks first why (StopSheet); everything else is recorded at once
-  const onClock = (kind) => (kind === 'stop_start' ? setStopOpen(true) : record(kind));
+  const openStop = () => { setStopKey((k) => k + 1); setStopOpen(true); };
+  const openSheet = (dayKey) => { setSheetKey((k) => k + 1); setSheet({ dayKey }); };
+  const onClock = (kind) => (kind === 'stop_start' ? openStop() : record(kind));
 
   // A closed day's overtime goes to the hours bank, pending RR. HH. (the server works out the minutes)
-  const banked = useMemo(() => bankedOvertimeDays(hourCompensations, user?.id), [hourCompensations, user?.id]);
+  const banked = useMemo(() => bankedOvertimeDays(hourCompensations, userId), [hourCompensations, userId]);
   const bankable = days.filter((d) => d.counts && !d.open && !d.incomplete && d.diffMinutes > 0 && !banked.has(d.dayKey));
   const bank = async (dayKey) => {
     if (banking) return;
@@ -342,14 +379,14 @@ export default function FichajeScreen() {
     else toast.success(`${formatMinutes(Math.round(res.hours * 60))} enviadas a tu bolsa`, 'RR. HH. las aprobará.');
   };
 
-  const afterCorrection = (msg) => { toast.success(msg); loadRecent(); loadMonth(); loadCorrections(); };
+  const afterCorrection = (msg) => { toast.success(msg); refreshAll(); emitClockChange(); };
   const review = async (id, approve, note) => {
     setReviewBusy(id);
     const res = await reviewTimeCorrection(supabase, id, approve, note);
     setReviewBusy(null);
     if (res.error) { toast.error(toUserMessage(res.error)); return false; }
     toast.success(approve ? 'Corrección aprobada' : 'Corrección rechazada');
-    loadCorrections();
+    refreshAll();
     return true;
   };
   const cancel = async (id) => {
@@ -357,23 +394,27 @@ export default function FichajeScreen() {
     const res = await cancelTimeCorrection(supabase, id);
     setReviewBusy(null);
     if (res.error) toast.error(toUserMessage(res.error));
-    else { toast.success('Corrección cancelada'); loadCorrections(); }
+    else { toast.success('Corrección cancelada'); refreshAll(); }
   };
   const nameOf = (id) => employees.find((e) => String(e.id) === String(id))?.name || '—';
   const describe = (c) => (c.kind === 'void' ? 'Quitar un fichaje que sobra' : `${CORRECTION_KINDS[c.kind]} · ${c.at ? `${dayTitle(madridDayKey(c.at))} ${madridTime(c.at)}` : ''}`);
 
-  const onRefresh = async () => { setRefreshing(true); await loadAll(); setRefreshing(false); };
+  // Pull to refresh: the spinner stops when the data arrives (first effect)
+  const onRefresh = () => { setRefreshing(true); refreshAll(); };
   const isCurrentMonth = month === monthStart(today);
 
   return (
     <Screen onRefresh={onRefresh} refreshing={refreshing}>
-      <Header back title="Fichaje" subtitle="Registro de jornada" />
+      <Header back title="Fichaje" subtitle="Registro de jornada"
+        right={isAdmin ? <GlassButton title="Equipo" icon={UsersRound} size="sm" variant="glass" onPress={() => navigation.navigate('AdminFichaje')} accessibilityLabel="Fichaje del equipo: hoy, horarios y festivos" /> : null} />
 
-      <ClockPanel entries={recent.rows} schedule={schedule} onClock={onClock} busy={busy}
+      {holidays[today] ? <Banner tone="accent" title="Hoy es festivo">{holidays[today]}: no hay horas previstas.</Banner> : null}
+      <ClockPanel entries={recent.rows} schedule={schedule} holiday={holidays[today]} onClock={onClock} busy={busy}
+        onRetry={failed ? () => record(failed.kind, failed.opts) : undefined}
         error={clockError || (recent.state === 'error' && !recent.missing ? 'No se han podido cargar tus fichajes de hoy.' : '')}
         unavailable={recent.missing} />
 
-      <SectionHead title="Hoy" icon={Clock} action="Corregir" onAction={() => setSheet({ dayKey: today })} />
+      <SectionHead title="Hoy" icon={Clock} action="Corregir" onAction={() => openSheet(today)} />
       {todays.length ? (
         <GlassCard padding={0}>
           {todays.map((e, i) => (
@@ -401,8 +442,8 @@ export default function FichajeScreen() {
         </PressScale>
       </View>
 
-      {monthData.state === 'loading' ? <Loading label="Cargando registro…" /> : monthData.state === 'error' ? (
-        <EmptyState icon={Clock} title="No se ha podido cargar el registro" message="Comprueba la conexión." action={<GlassButton title="Reintentar" size="sm" onPress={loadMonth} />} />
+      {monthState === 'loading' ? <Loading label="Cargando registro…" /> : monthState === 'error' ? (
+        <EmptyState icon={Clock} title="No se ha podido cargar el registro" message="Comprueba la conexión." action={<GlassButton title="Reintentar" size="sm" onPress={refreshAll} />} />
       ) : (
         <>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -421,9 +462,9 @@ export default function FichajeScreen() {
           {shown.length ? (
             <GlassCard padding={0}>
               {shown.map((d, i) => {
-                const flag = d.incomplete ? ['Incompleto', 'rose'] : d.open ? ['En curso', 'accent'] : d.missing ? ['Sin fichar', 'amber'] : d.dayOff ? ['Día libre', 'neutral'] : null;
+                const flag = d.incomplete ? ['Incompleto', 'rose'] : d.open ? ['En curso', 'accent'] : d.missing ? ['Sin fichar', 'amber'] : d.holiday ? ['Festivo', 'neutral'] : d.dayOff ? ['Día libre', 'neutral'] : null;
                 return (
-                  <PressScale key={d.dayKey} scaleTo={0.985} onPress={() => setSheet({ dayKey: d.dayKey })} accessibilityRole="button"
+                  <PressScale key={d.dayKey} scaleTo={0.985} onPress={() => openSheet(d.dayKey)} accessibilityRole="button"
                     accessibilityLabel={`${dayTitle(d.dayKey)}: ${formatMinutes(d.workedMinutes)} de ${formatMinutes(d.expectedMinutes)}${flag ? `, ${flag[0]}` : ''}. Pulsa para corregir`}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, minHeight: 56, borderTopWidth: i ? 1 : 0, borderTopColor: colors.divider }}>
                     <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
@@ -507,10 +548,10 @@ export default function FichajeScreen() {
         Registro diario de jornada (art. 34.9 ET). La hora la pone el servidor; los registros se conservan cuatro años y una corrección deja constancia del original.
       </T>
 
-      <StopSheet visible={stopOpen} onClose={() => setStopOpen(false)} busy={busy === 'stop_start'}
+      <StopSheet key={`stop-${stopKey}`} visible={stopOpen} onClose={() => setStopOpen(false)} busy={busy === 'stop_start'}
         onStart={(type, reason) => record('stop_start', { stopType: type, note: reason })} />
 
-      <CorrectionSheet visible={!!sheet} onClose={() => setSheet(null)} dayKey={sheet?.dayKey} employeeId={user?.id} isAdmin={isAdmin} onDone={afterCorrection} />
+      <CorrectionSheet key={`sheet-${sheetKey}`} visible={!!sheet} onClose={() => setSheet(null)} dayKey={sheet?.dayKey} employeeId={user?.id} isAdmin={isAdmin} onDone={afterCorrection} />
 
       <Sheet visible={!!rejecting} onClose={() => setRejecting(null)} title="Rechazar corrección"
         footer={<GlassButton title="Rechazar" icon={X} size="lg" loading={reviewBusy === rejecting} onPress={async () => { if (await review(rejecting, false, rejectNote)) setRejecting(null); }} />}>

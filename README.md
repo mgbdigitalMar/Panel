@@ -65,6 +65,20 @@ Migraciones (aplicar en orden, primero en staging, y publicar a la vez la web y 
 
 5. `supabase/migrations/20261201130000_personal_schedules.sql`: **horario de cada persona**. En Fichaje → Horarios, RR. HH. cambia la hora de entrada, salida y pausa de cada día solo para un empleado, sin tocar los horarios compartidos. «Volver al general» lo deshace.
 
+6. `supabase/migrations/20261202120000_schedule_history_holidays.sql`:
+   - **Horario vigente cada día.** Editar o asignar un horario se aplica desde hoy y los días anteriores conservan el suyo. Volver al horario general archiva el personalizado, no lo borra.
+   - **Festivos** (Fichaje → Horarios → Festivos, con las fiestas nacionales de una vez).
+   - **Recordatorios.** pg_cron, cada 10 minutos: «¿Has fichado la entrada?» y «¿Has fichado la salida?», 30 minutos después del horario; nunca en festivos ni en asuntos propios.
+
+7. `supabase/migrations/20261203120000_fichaje_adjustments.sql`:
+   - **Cambios de horario programados.** «Aplicar desde» hoy o un día futuro; nunca días pasados. Se aplican solos con pg_cron, cada hora.
+   - **Cierre mensual firmado.** Cada persona firma su registro de un mes terminado, sin días incompletos. Si después se corrige ese mes, la firma queda desactualizada.
+   - **Recordatorios de fichaje silenciables aparte**, con la categoría `clock`.
+
+La suite 30 (`tests/30_live_fichaje.test.mjs`) prueba el fichaje con cuentas reales de staging. Deja fichajes en la cuenta A, que no se pueden borrar por diseño, así que usa cuentas solo de prueba.
+
+«Tu jornada» (anillo del avatar e Inicio, en la web y en la app) usa los fichajes reales y el horario vigente, y desde Inicio se puede fichar la entrada.
+
 Fichaje en la web: `/fichaje` (menú lateral, Inicio, «Más» en el móvil y atajo G F). RR. HH. tiene además las vistas Equipo (quién trabaja, quién no ha fichado, incidencias, correcciones e informe mensual en CSV) y Horarios. En la app: botón «Fichaje» en la tarjeta «Tu jornada» de Inicio y el enlace `margube://fichaje`.
 
 Los roles no cambian: `admin` es RR. HH./administración y `employee` el resto.

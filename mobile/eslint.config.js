@@ -13,4 +13,9 @@ module.exports = defineConfig([
       'import/no-unresolved': ['error', { ignore: ['^@shared/'] }],
     },
   },
+  {
+    // Config files run in Node (Expo CLI), not in the app
+    files: ['app.config.js', 'metro.config.js', 'eslint.config.js'],
+    languageOptions: { globals: { __dirname: 'readonly', require: 'readonly', module: 'writable', process: 'readonly' } },
+  },
 ]);

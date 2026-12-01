@@ -24,6 +24,9 @@ import { runRlsLiveTests } from './24_rls_live.test.mjs';
 import { runTimeTrackingTests } from './25_time_tracking.test.mjs';
 import { runClockStopsTests } from './26_clock_stops.test.mjs';
 import { runPersonalSchedulesTests } from './27_personal_schedules.test.mjs';
+import { runScheduleHistoryTests } from './28_schedule_history_holidays.test.mjs';
+import { runFichajeAdjustmentsTests } from './29_fichaje_adjustments.test.mjs';
+import { runLiveFichajeTests } from './30_live_fichaje.test.mjs';
 
 // Suites 2 and 3 read and write the real Supabase project (suite 3 creates and
 // deletes rows): they only run when asked, e.g. against a staging project.
@@ -61,7 +64,10 @@ async function main() {
     { name: 'Registro de jornada', fn: runTimeTrackingTests },
     { name: 'Paradas y horas extra', fn: runClockStopsTests },
     { name: 'Horarios personalizados', fn: runPersonalSchedulesTests },
+    { name: 'Horario vigente, festivos y jornada real', fn: runScheduleHistoryTests },
+    { name: 'Ajustes del fichaje', fn: runFichajeAdjustmentsTests },
     { name: 'Permisos reales en staging', fn: runRlsLiveTests, live: true },
+    { name: 'Fichaje real en staging', fn: runLiveFichajeTests, live: true },
   ];
 
   let totalPassed = 0;

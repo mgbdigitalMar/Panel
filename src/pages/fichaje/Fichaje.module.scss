@@ -743,3 +743,242 @@
   line-height: 1.5;
   color: var(--text-mut);
 }
+
+/* ── Team day as a timeline (DayTimeline.jsx) ─────────────────────────────────────────── */
+
+.timelineDay {
+  display: grid;
+  gap: 6px;
+  padding: 8px 20px 18px;
+  overflow-x: auto;
+
+  --tl-who: 200px;
+  @media (max-width: 767px) { --tl-who: 120px; padding-inline: 4px; }
+}
+
+.tlScale {
+  display: grid;
+  grid-template-columns: var(--tl-who) minmax(480px, 1fr);
+  gap: 12px;
+  min-height: 18px;
+
+  > div { position: relative; }
+
+  i {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    font-style: normal;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-mut);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tlRows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: grid;
+    grid-template-columns: var(--tl-who) minmax(480px, 1fr);
+    align-items: center;
+    gap: 12px;
+    min-height: 40px;
+  }
+}
+
+.tlWho {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+
+  span { display: grid; min-width: 0; }
+  strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { font-size: 11.5px; color: var(--text-mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  &:focus-visible { outline: none; box-shadow: var(--accent-glow); }
+  @media (hover: hover) and (pointer: fine) { &:hover { background: rgba(var(--text-rgb), 0.05); } }
+}
+
+.tlTrack {
+  position: relative;
+  height: 22px;
+  border-radius: 8px;
+  background: rgba(var(--text-rgb), 0.05);
+  overflow: hidden;
+}
+
+.tlSlot {
+  position: absolute;
+  inset-block: 0;
+  background: rgba(var(--accent-rgb), 0.1);
+  border-inline: 1px dashed rgba(var(--accent-rgb), 0.45);
+}
+
+.tlSeg {
+  position: absolute;
+  inset-block: 4px;
+  border-radius: 5px;
+  background: var(--accent);
+
+  &[data-tone='break'] { background: var(--warning); }
+  &[data-tone='stop'] { background: #7C3AED; }
+  &[data-open] {
+    background-image: linear-gradient(90deg, transparent 70%, rgba(255, 255, 255, 0.45));
+    animation: tlPulse 2s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) { animation: none; }
+  }
+}
+
+@keyframes tlPulse { 50% { opacity: 0.75; } }
+
+.tlLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-sec);
+
+  span::before {
+    content: '';
+    display: inline-block;
+    width: 12px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 3px;
+    background: var(--accent);
+    vertical-align: 1px;
+  }
+
+  [data-tone='break']::before { background: var(--warning); }
+  [data-tone='stop']::before { background: #7C3AED; }
+  [data-tone='slot']::before { background: rgba(var(--accent-rgb), 0.15); border: 1px dashed rgba(var(--accent-rgb), 0.5); }
+}
+
+/* ── A month as a calendar (MonthHistory.jsx) ──────────────────────────────────────────── */
+
+.calendar {
+  display: grid;
+  gap: 6px;
+  padding: 0 20px 18px;
+
+  @media (max-width: 767px) { padding: 0; }
+}
+
+.calHead, .calGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.calHead span {
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-mut);
+}
+
+.calDay {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 64px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--lg-edge, var(--border));
+  background: rgba(var(--text-rgb), 0.03);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+
+  b { font-size: 13px; font-variant-numeric: tabular-nums; }
+  strong { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  small { font-size: 11px; color: var(--text-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  &[data-tone='ok'] { background: rgba(var(--success-rgb), 0.12); border-color: rgba(var(--success-rgb), 0.35); }
+  &[data-tone='over'] { background: rgba(var(--accent-rgb), 0.12); border-color: rgba(var(--accent-rgb), 0.35); }
+  &[data-tone='short'] { background: rgba(var(--warning-rgb), 0.14); border-color: rgba(var(--warning-rgb), 0.4); }
+  &[data-tone='bad'] { background: rgba(var(--danger-rgb), 0.12); border-color: rgba(var(--danger-rgb), 0.45); }
+  &[data-tone='off'] { background: transparent; border-style: dashed; color: var(--text-mut); }
+  &[data-today] { box-shadow: inset 0 0 0 2px var(--accent); }
+  &:disabled { cursor: default; opacity: 0.45; }
+  &:focus-visible { outline: none; box-shadow: var(--accent-glow); }
+
+  @media (max-width: 559px) {
+    min-height: 48px;
+    padding: 4px;
+    small { display: none; }
+    strong { font-size: 11.5px; }
+  }
+}
+
+.calLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-sec);
+
+  span::before {
+    content: '';
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 3px;
+    vertical-align: -1px;
+  }
+
+  [data-tone='ok']::before { background: rgba(var(--success-rgb), 0.5); }
+  [data-tone='over']::before { background: rgba(var(--accent-rgb), 0.5); }
+  [data-tone='short']::before { background: rgba(var(--warning-rgb), 0.55); }
+  [data-tone='bad']::before { background: rgba(var(--danger-rgb), 0.55); }
+}
+
+/* Monthly sign-off */
+.signoff {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 0 20px 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--lg-edge, var(--border));
+  background: rgba(var(--text-rgb), 0.03);
+
+  p { margin: 0; font-size: 13.5px; color: var(--text-sec); }
+  strong { color: var(--text); }
+  &[data-tone='ok'] { border-color: rgba(var(--success-rgb), 0.4); background: rgba(var(--success-rgb), 0.08); }
+  &[data-tone='warn'] { border-color: rgba(var(--warning-rgb), 0.45); background: rgba(var(--warning-rgb), 0.1); }
+
+  @media (max-width: 767px) { margin: 0; }
+}
+
+.signPad {
+  display: grid;
+  gap: 8px;
+
+  > span { font-size: 13px; font-weight: 600; color: var(--text-sec); }
+}

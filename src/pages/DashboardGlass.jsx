@@ -89,7 +89,7 @@ export default function DashboardGlass({ d }) {
   const reduce = useReducedMotion();
   const {
     user, employees, navigate, reservations, requests, news, todayStr,
-    greeting, dateLine, motivation, progress, pendingCount, todayResCount, newsThisMonth,
+    greeting, dateLine, motivation, progress, workday, pendingCount, todayResCount, newsThisMonth,
     myUpcoming, myRequests, hours, upcomingBirthdays, resourceTypePie,
     requestsByMonth, requestsYear, prevYear, nextYear, isCurrentYear,
     reservationsByWeek, chartMonthLabel, prevMonth, nextMonth, isCurrentMonth, chartMonth,
@@ -167,14 +167,8 @@ export default function DashboardGlass({ d }) {
   const pinnedNews = useMemo(() => news.filter((n) => n.pinned).sort(newestFirst).slice(0, 3), [news]);
   const recentNews = useMemo(() => news.filter((n) => !n.pinned).sort(newestFirst).slice(0, 4), [news]);
 
-  // Workday of the hero: where today stands against Margube's hours (08:00–17:00, Fridays to 14:30)
-  const weekday = today.getDay();
-  const endsAt = weekday === 5 ? '14:30' : '17:00';
-  const jornada = weekday === 0 || weekday === 6
-    ? { state: 'Fin de semana', hint: 'Hoy no hay jornada' }
-    : progress >= 100 ? { state: 'Completada', hint: `Terminó a las ${endsAt}` }
-      : progress <= 0 ? { state: 'Aún no ha empezado', hint: 'Empieza a las 08:00' }
-        : { state: 'En curso', hint: `Termina a las ${endsAt}` };
+  // Workday of the hero: the real clock events against the person's schedule (useMyWorkday)
+  const jornada = { state: workday?.label || '—', hint: workday?.hint || '' };
 
   return (
     <div className={styles.page}>
@@ -295,10 +289,13 @@ export default function DashboardGlass({ d }) {
           <Card className={clsx(styles.panel, styles.tile, styles.jornadaPanel)}>
             <div className={styles.panelHead}>
               <h2 className={styles.tileTitle}>Tu jornada</h2>
-              <span className={styles.statePill} data-on={progress > 0 && progress < 100 ? '' : undefined}>{jornada.state}</span>
+              <span className={styles.statePill} data-on={['working', 'break', 'stop'].includes(workday?.state) ? '' : undefined}>{jornada.state}</span>
             </div>
             <Gauge value={progress} />
             <p className={styles.tileHint}>{jornada.hint}</p>
+            <Button variant={workday?.state === 'off' && workday?.expectedMinutes ? 'primary' : 'secondary'} size="sm" icon={Clock} onClick={() => navigate('/fichaje')}>
+              {workday?.state === 'off' && workday?.expectedMinutes ? 'Fichar entrada' : 'Ver fichaje'}
+            </Button>
           </Card>
 
           <Card className={clsx(styles.panel, styles.tile, styles.hoursPanel)}>

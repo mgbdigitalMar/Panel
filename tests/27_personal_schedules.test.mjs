@@ -78,8 +78,8 @@ export async function runPersonalSchedulesTests() {
 
   // 6. Interfaz
   const panel = read('src', 'pages', 'fichaje', 'SchedulesPanel.jsx');
-  assert('Horarios: cambiar entrada y salida de cada persona', panel.includes('Cambiar entrada y salida') && panel.includes('setPersonalSchedule(supabase, form.person.id, days, tolerance)'));
-  assert('Horarios: parte del horario que ya tiene la persona', panel.includes('resolveSchedule(schedules, emp)'));
+  assert('Horarios: cambiar entrada y salida de cada persona', panel.includes('Cambiar entrada y salida') && panel.includes('setPersonalSchedule(supabase, form.person.id, days, tolerance, form.validFrom)'));
+  assert('Horarios: parte del horario que ya tiene la persona', panel.includes('resolver(emp, today)'));
   assert('Horarios: se puede volver al general', panel.includes('clearPersonalSchedule(supabase, emp.id)') && panel.includes('Volver al general'));
   assert('Horarios: los personalizados no se mezclan con los compartidos', panel.includes('schedules.filter((s) => s.id && !s.employeeId)'));
 

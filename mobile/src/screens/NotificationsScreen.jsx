@@ -24,6 +24,7 @@ const ENTITY_ICON = {
   document: FileText,
   hour_compensation: Clock,
   time_correction: Clock,
+  clock_reminder: Clock,
   news: Newspaper,
   system: TriangleAlert,
 };

@@ -2,13 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, AlertTriangle, RotateCcw, PenLine, ChevronRight, Search } from 'lucide-react';
 import { Avatar, Button, Spinner } from '../../components/ui';
 import {
-  DeskPanel, DeskTable, CellStack, StatusPill, RowAction, RowActions, DeskEmpty, DeskMetrics, DeskSelect, DeskSearch,
+  DeskPanel, DeskTable, CellStack, StatusPill, RowAction, RowActions, DeskEmpty, DeskMetrics, DeskSelect, DeskSearch, DeskSegmented,
 } from '../../components/Desk';
+import { List, GanttChart } from 'lucide-react';
+import DayTimeline from './DayTimeline';
 import { FeedGroup, FeedItem, ItemAction, TouchEmpty, TouchButton, Ledger, Toolbar } from '../../components/Touch';
 import {
-  fetchTimeEntries, summarizeRange, clockState, resolveSchedule, formatMinutes, madridDayKey, madridTime,
-  monthStart, monthEnd, timeReportRows, TIME_REPORT_HEADERS, CLOCK_STATES,
+  fetchTimeEntries, summarizeRange, clockState, formatMinutes, madridDayKey, madridTime,
+  monthStart, monthEnd, timeReportRows, TIME_REPORT_HEADERS, CLOCK_STATES, weekdayOf,
 } from '../../../shared/services/timeTracking.js';
+
+const VIEW_KEY = 'margube_team_view';
+const readView = () => { try { return localStorage.getItem(VIEW_KEY) === 'timeline' ? 'timeline' : 'table'; } catch { return 'table'; } };
 import { supabase } from '../../utils/supabase';
 import { downloadCsv, dayFlag } from './MonthHistory';
 import styles from './Fichaje.module.scss';
@@ -25,7 +30,7 @@ export const daysOffOf = (personalDays, employeeId) => (personalDays || [])
  * time against their schedule and what needs a correction. A month of everyone goes to one CSV.
  * The data is read for the chosen day only (and the month only when exporting).
  */
-export default function TeamPanel({ touch, employees, schedules, personalDays, onOpenPerson, onCorrect, announce }) {
+export default function TeamPanel({ touch, employees, resolver, holidays, personalDays, onOpenPerson, onCorrect, announce }) {
   const today = madridDayKey();
   const [day, setDay] = useState(today);
   const [entries, setEntries] = useState([]);
@@ -33,6 +38,9 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
   const [dept, setDept] = useState('all');
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
+  // Table or timeline, remembered on this browser
+  const [view, setViewState] = useState(readView);
+  const setView = (v) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } };
   const [exportMonth, setExportMonth] = useState(today.slice(0, 7));
   const [exporting, setExporting] = useState(false);
 
@@ -54,13 +62,15 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
 
   const people = useMemo(() => employees.map((emp) => {
     const own = entries.filter((e) => String(e.employeeId) === String(emp.id));
-    const schedule = resolveSchedule(schedules, emp);
-    const { days } = summarizeRange(own, { from: day, to: day, schedule, daysOff: daysOffOf(personalDays, emp.id) });
+    // Each person with the schedule in force that day, and the holidays
+    const scheduleFor = (k) => resolver(emp, k);
+    const { days } = summarizeRange(own, { from: day, to: day, scheduleFor, holidays, daysOff: daysOffOf(personalDays, emp.id) });
     const d = days[0];
     const now = day === today ? clockState(own) : null;
     const status = now ? now.state : d.events.length ? 'done' : 'off';
-    return { emp, d, status, flag: dayFlag(d), noShow: d.expectedMinutes > 0 && !d.events.length && !d.dayOff };
-  }), [employees, entries, schedules, personalDays, day, today]);
+    const slot = d.expectedMinutes > 0 ? scheduleFor(day)?.days?.[weekdayOf(day)] || null : null;
+    return { emp, d, own, slot, status, flag: dayFlag(d), noShow: d.expectedMinutes > 0 && !d.events.length && !d.dayOff };
+  }), [employees, entries, resolver, holidays, personalDays, day, today]);
 
   const depts = useMemo(() => [...new Set(employees.map((e) => e.dept).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [employees]);
   const count = (fn) => people.filter(fn).length;
@@ -92,7 +102,7 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
     const out = [];
     [...employees].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es')).forEach((emp) => {
       const own = res.rows.filter((e) => String(e.employeeId) === String(emp.id));
-      const { days } = summarizeRange(own, { from, to, schedule: resolveSchedule(schedules, emp), daysOff: daysOffOf(personalDays, emp.id) });
+      const { days } = summarizeRange(own, { from, to, scheduleFor: (k) => resolver(emp, k), holidays, daysOff: daysOffOf(personalDays, emp.id) });
       out.push(...timeReportRows(days.filter((d) => !d.future), emp.name));
     });
     downloadCsv(`registro-jornada-equipo-${exportMonth}.csv`, TIME_REPORT_HEADERS, out);
@@ -120,6 +130,13 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
     </span>
   );
 
+  const viewSwitch = (
+    <DeskSegmented label="Vista" value={view} onChange={setView} options={[
+      { value: 'table', label: 'Tabla', icon: List },
+      { value: 'timeline', label: 'Línea de tiempo', icon: GanttChart },
+    ]} />
+  );
+
   let body;
   if (state === 'loading') {
     body = <div className={styles.loading}><Spinner size={20} label="Cargando el equipo" /> Cargando el equipo…</div>;
@@ -132,6 +149,11 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
     body = touch
       ? <TouchEmpty compact icon={Search} title="Nadie con estos filtros" action={<TouchButton onClick={() => { setFilter('all'); setDept('all'); setQuery(''); }}>Quitar filtros</TouchButton>} />
       : <DeskEmpty icon={Search} title="Nadie con estos filtros" action={<Button variant="secondary" onClick={() => { setFilter('all'); setDept('all'); setQuery(''); }}>Quitar filtros</Button>} />;
+  } else if (view === 'timeline') {
+    body = (
+      <DayTimeline dayKey={day} onOpenPerson={onOpenPerson}
+        rows={rows.map((p) => ({ emp: p.emp, entries: p.own, slot: p.slot, label: p.d.incomplete ? 'Incompleto' : label(p) }))} />
+    );
   } else if (touch) {
     body = (
       <FeedGroup>
@@ -198,7 +220,7 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
         <Ledger label="El equipo" items={metricItems.map((m) => ({
           label: m.label, value: m.value, hint: m.hint, tone: m.value && m.tone !== 'success' ? m.tone : undefined, toggle: true, active: filter === m.key, onClick: () => toggle(m.key),
         }))} />
-        <div className={styles.toolbar}>{dayPicker}</div>
+        <div className={styles.toolbar}>{dayPicker}{viewSwitch}</div>
         <Toolbar
           search={{ label: 'Buscar personas', icon: Search, value: query, onChange: setQuery, placeholder: 'Buscar' }}
           groups={[{ id: 'dept', label: 'Departamento', value: dept, all: 'all', onChange: setDept, options: [{ value: 'all', label: 'Todos' }, ...depts.map((d) => ({ value: d, label: d }))] }]}
@@ -220,6 +242,7 @@ export default function TeamPanel({ touch, employees, schedules, personalDays, o
             <DeskSearch label="Buscar personas" value={query} onChange={setQuery} placeholder="Buscar" />
             <DeskSelect label="Departamento" value={dept} onChange={setDept} options={[{ value: 'all', label: 'Todos los departamentos' }, ...depts.map((d) => ({ value: d, label: d }))]} />
             {dayPicker}
+            {viewSwitch}
           </>
         )}>
         {body}

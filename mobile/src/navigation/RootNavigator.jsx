@@ -37,6 +37,7 @@ import AdminHoursScreen from '../screens/admin/AdminHoursScreen';
 import HoursUserHistoryScreen from '../screens/admin/HoursUserHistoryScreen';
 import SearchScreen from '../screens/SearchScreen';
 import FichajeScreen from '../screens/FichajeScreen';
+import AdminFichajeScreen from '../screens/admin/AdminFichajeScreen';
 
 const Stack = createNativeStackNavigator();
 export const navigationRef = createNavigationContainerRef();
@@ -149,6 +150,7 @@ export default function RootNavigator({ onReady }) {
                 <Stack.Screen name="AdminDocuments" component={AdminDocumentsScreen} />
                 <Stack.Screen name="SendDocument" component={SendDocumentScreen} options={{ animation: 'slide_from_bottom' }} />
                 <Stack.Screen name="AdminHours" component={AdminHoursScreen} />
+                <Stack.Screen name="AdminFichaje" component={AdminFichajeScreen} />
                 <Stack.Screen name="HoursUserHistory" component={HoursUserHistoryScreen} />
               </>
             ) : null}

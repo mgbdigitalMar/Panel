@@ -9,10 +9,15 @@ export const NOTIFICATIONS_PAGE_SIZE = 50;
 export const NOTIFICATION_CATEGORIES = [
   { id: 'requests', label: 'Solicitudes', desc: 'Remoto, externo, compras y asuntos propios' },
   { id: 'reservations', label: 'Reservas', desc: 'Salas y vehículos' },
-  { id: 'hours', label: 'Bolsa de horas', desc: 'Solicitudes y revisiones de horas' },
+  { id: 'hours', label: 'Tiempo a compensar', desc: 'Solicitudes y revisiones de horas, y paradas anotadas' },
   { id: 'documents', label: 'Documentos', desc: 'Documentos que te envían' },
   { id: 'news', label: 'Noticias y eventos', desc: 'Nuevas publicaciones' },
+  { id: 'clock', label: 'Recordatorios de fichaje', desc: '«¿Has fichado la entrada?» y «¿Has fichado la salida?»' },
 ];
+
+// Added by supabase/migrations/20261203120000_fichaje_adjustments.sql: until it runs, the database
+// refuses this category, and saving «all» must still work for the others
+const LATER_CATEGORIES = new Set(['clock']);
 
 /** `before` (created_at) pide la página siguiente del historial. */
 export async function fetchNotifications(supabase, userId, { before, limit = NOTIFICATIONS_PAGE_SIZE } = {}) {
@@ -143,13 +148,15 @@ export function allNotificationsEnabled(preferences) {
 export async function setAllNotificationPreferences(supabase, userId, enabled) {
   if (!userId) return { error: new Error('No hay una sesión activa.') };
   const updated_at = new Date().toISOString();
+  const save = (categories) => supabase.from('notification_preferences').upsert(
+    categories.map(({ id }) => ({ user_id: userId, category: id, push_enabled: enabled, updated_at })),
+    { onConflict: 'user_id,category' },
+  );
   try {
-    return await supabase.from('notification_preferences').upsert(
-      NOTIFICATION_CATEGORIES.map(({ id }) => ({
-        user_id: userId, category: id, push_enabled: enabled, updated_at,
-      })),
-      { onConflict: 'user_id,category' },
-    );
+    const res = await save(NOTIFICATION_CATEGORIES);
+    // 23514: a category the database does not know yet (migration not run): save the rest
+    if (res?.error?.code === '23514') return await save(NOTIFICATION_CATEGORIES.filter(({ id }) => !LATER_CATEGORIES.has(id)));
+    return res;
   } catch (error) {
     return { error };
   }
