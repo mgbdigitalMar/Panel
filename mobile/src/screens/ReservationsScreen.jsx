@@ -19,7 +19,7 @@ import { T } from '../components/common/Text';
 import { EmptyState, IconTile, Segmented, Sheet } from '../components/common/UI';
 import { FONTS } from '../theme/tokens';
 import { availabilityNow, findConflicts, reservationsFor } from '../utils/domain';
-import { timeToMin, todayISO } from '../utils/format';
+import { isUpcoming, timeToMin, todayISO } from '../utils/format';
 import { HapticPressable } from '../components/common/Pressable';
 import { ListFill } from '../components/common/LiquidGlass';
 
@@ -54,7 +54,7 @@ export default function ReservationsScreen() {
   const isAdmin = user?.role === 'admin';
   const visibleRooms = rooms.filter((r) => r.isActive || isAdmin);
   const visibleVehicles = vehicles.filter((v) => v.isActive || isAdmin);
-  const myUpcoming = reservations.filter((r) => r.employeeId === user?.id && r.status !== 'cancelled' && r.date >= todayISO()).length;
+  const myUpcoming = reservations.filter((r) => r.employeeId === user?.id && r.status !== 'cancelled' && isUpcoming(r)).length;
 
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();

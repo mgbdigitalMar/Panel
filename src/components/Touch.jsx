@@ -7,6 +7,8 @@ import { LEAF_PATH, VEIN_PATH } from './ui/Loader/Loader';
 import { ActiveIndicator, IndicatorGroup } from '../motion/ActiveIndicator';
 import { useAutoAnimate } from '@formkit/auto-animate/react';
 import { EASE as EASE_TOKENS, LIST_MOTION } from '../motion/tokens';
+import { useListMotionSwitch } from '../motion/useReducedMotion';
+import { capitalize } from '../utils/format';
 import styles from './Touch.module.scss';
 
 /**
@@ -59,7 +61,7 @@ export function TimeLead({ start, end }) {
  * tablets and under the text on phones.
  */
 export function Masthead({ icon: Icon, eyebrow, title, desc, aside, className }) {
-  const line = eyebrow ?? new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+  const line = eyebrow ?? capitalize(new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }));
   return (
     <header className={clsx(styles.masthead, aside && styles.mastWithAside, className)}>
       <div className={styles.mastText}>
@@ -82,12 +84,12 @@ export function Masthead({ icon: Icon, eyebrow, title, desc, aside, className })
 export function Ledger({ items, label, className }) {
   return (
     <div className={clsx(styles.ledgerWrap, className)}>
-    <dl data-motion-panel className={styles.ledger} aria-label={label} data-n={items.length}>
+    <div data-motion-panel className={styles.ledger} role="group" aria-label={label} data-n={items.length}>
       {items.map((it) => {
         const body = (
           <>
-            <dt>{it.label}</dt>
-            <dd data-tone={it.tone}>{it.value}</dd>
+            <span className={styles.ledgerLabel}>{it.label}</span>
+            <strong className={styles.ledgerValue} data-tone={it.tone}>{it.value}</strong>
             {it.hint && <span className={styles.ledgerHint}>{it.hint}</span>}
             {it.onClick && !it.active && !it.toggle && <ArrowUpRight size={14} className={styles.ledgerGo} aria-hidden="true" />}
             {it.active && <Check size={14} className={styles.ledgerGo} aria-hidden="true" />}
@@ -102,7 +104,7 @@ export function Ledger({ items, label, className }) {
           <div key={it.label} className={styles.ledgerCell}>{body}</div>
         );
       })}
-    </dl>
+    </div>
     </div>
   );
 }
@@ -269,12 +271,13 @@ export function ToolButton({ icon: Icon, label, onClick }) {
 /** A labelled run of items (a day, a month): the heading above, the items in one glass sheet. */
 export function FeedGroup({ title, meta, children, className }) {
   // Items a filter, a search or a review adds, removes or reorders move instead of jumping
-  const [feed] = useAutoAnimate(LIST_MOTION);
+  const [feed, animateFeed] = useAutoAnimate(LIST_MOTION);
+  useListMotionSwitch(animateFeed);
   return (
     <section data-motion-panel className={clsx(styles.group, className)}>
       {(title || meta) && (
         <div className={styles.groupHead}>
-          <h3>{title}</h3>
+          <h2>{title}</h2>
           {meta && <span>{meta}</span>}
         </div>
       )}

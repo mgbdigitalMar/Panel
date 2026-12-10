@@ -54,6 +54,9 @@
   border-bottom: 1px solid rgba(var(--border-rgb), 0.35);
   flex-shrink: 0;
 
+  &:focus-within { box-shadow: inset 0 -2px 0 rgba(var(--accent-rgb), 0.55); }
+  &:focus-within .searchIcon { color: var(--accent); }
+
   &::after {
     content: '';
     position: absolute;
@@ -82,6 +85,9 @@
   font-weight: 400;
   line-height: 1.4;
   caret-color: var(--accent);
+
+  /* The only field, always focused: the row lights up instead of boxing the text */
+  &:focus-visible { outline: none !important; box-shadow: none; }
 
   &::placeholder {
     color: var(--text-mut);

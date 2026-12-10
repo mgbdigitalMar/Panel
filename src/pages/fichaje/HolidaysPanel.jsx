@@ -8,6 +8,7 @@ import {
 } from '../../../shared/services/timeTracking.js';
 import { toUserMessage } from '../../../shared/utils/errors.js';
 import { supabase } from '../../utils/supabase';
+import { capitalize } from '../../utils/format';
 import styles from './Fichaje.module.scss';
 
 const longDate = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -109,7 +110,7 @@ export default function HolidaysPanel({ touch, holidays, announce, onChanged }) 
       {list.map((h) => (
         <tr key={h.id}>
           <td><CellStack lead={<TypeTile icon={CalendarHeart} tone="accent" />} title={h.name} /></td>
-          <td style={{ textTransform: 'capitalize' }}>{longDate(h.date)}</td>
+          <td>{capitalize(longDate(h.date))}</td>
           <td><StatusPill tone={h.scope === 'nacional' ? 'accent' : 'neutral'}>{HOLIDAY_SCOPES[h.scope]}</StatusPill></td>
           <td><RowAction iconOnly icon={Trash2} onClick={() => askDelete(h)} label={`Quitar ${h.name}`} /></td>
         </tr>

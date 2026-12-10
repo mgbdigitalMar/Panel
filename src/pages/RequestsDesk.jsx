@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import clsx from 'clsx';
 import { Download, Plus, Check, X, Trash2, Paperclip, Sun, Home, Briefcase, ShoppingCart, Inbox, Layers, FileText } from 'lucide-react';
 import { Avatar, Button } from '../components/ui';
@@ -8,6 +9,8 @@ import {
 } from '../components/Desk';
 import { todayKey, fmtDate } from '../utils/format';
 import { PERSONAL_DAYS_PER_YEAR } from '../../shared/config/constants.js';
+import { DUR, EASE } from '../motion/tokens';
+import { useReducedMotion } from '../motion/useReducedMotion';
 import styles from './RequestsDesk.module.scss';
 
 const TYPE = {
@@ -33,13 +36,22 @@ const initialsOf = (name) => (name || '?').split(' ').map((n) => n[0]).join('').
  * Admins see what waits for them first, with Aprobar / Rechazar named on the row.
  * The forms and confirmations stay in RequestsPage.
  */
-export default function RequestsDesk({ allItems, user, requestDetail, rowKey, onExport, onNew, onApprove, onReject, onDelete, busyKey, reviewLine }) {
+export default function RequestsDesk({ initialQuery, onApproveMany, allItems, user, requestDetail, rowKey, onExport, onNew, onApprove, onReject, onDelete, busyKey, reviewLine }) {
   const isAdmin = user?.role === 'admin';
   const [type, setType] = useState('all');
   const [status, setStatus] = useState('all');
   const [scope, setScope] = useState('all');
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
+  // Opened from the search: the list starts on what was found there
+  useEffect(() => {
+    if (!initialQuery?.text) return;
+    setQuery(initialQuery.text);
+    setType('all'); setStatus('all'); setScope('all');
+  }, [initialQuery]);
+  // Admins: the pending rows ticked to approve together
+  const [picked, setPicked] = useState(() => new Set());
+  const reduce = useReducedMotion();
 
   const mine = useMemo(() => allItems.filter((r) => r.employeeId === user?.id), [allItems, user?.id]);
   const scoped = isAdmin && scope === 'mine' ? mine : allItems;
@@ -56,6 +68,19 @@ export default function RequestsDesk({ allItems, user, requestDetail, rowKey, on
       .sort((a, b) => (isAdmin ? (b.status === 'pending') - (a.status === 'pending') : 0)
         || new Date(b.createdAt) - new Date(a.createdAt));
   }, [typed, status, query, isAdmin, requestDetail]);
+
+  const shown = rows.slice(0, limit);
+  const pickable = isAdmin ? shown.filter((r) => r.status === 'pending') : [];
+  // A row that leaves the list (reviewed, filtered out) is no longer picked
+  const pickedRows = pickable.filter((r) => picked.has(rowKey(r)));
+  const allPicked = pickable.length > 0 && pickedRows.length === pickable.length;
+  const pick = (r) => setPicked((prev) => {
+    const next = new Set(prev);
+    const key = rowKey(r);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const pickAll = () => setPicked(allPicked ? new Set() : new Set(pickable.map(rowKey)));
 
   const year = String(new Date().getFullYear());
   const daysUsed = mine.filter((r) => r.type === 'asuntos_propios' && r.status !== 'rejected' && String(r.startDate || '').startsWith(year)).length;
@@ -168,7 +193,33 @@ export default function RequestsDesk({ allItems, user, requestDetail, rowKey, on
                 : <Button variant="secondary" onClick={clearFilters}>Quitar filtros</Button>} />
           ) : (
             <>
+              <AnimatePresence initial={false}>
+                {pickedRows.length > 0 && (
+                  <motion.div
+                    className={styles.bulk}
+                    role="region"
+                    aria-label="Solicitudes seleccionadas"
+                    initial={{ opacity: 0, y: reduce ? 0 : -6 }}
+                    animate={{ opacity: 1, y: 0, transition: { duration: DUR.fast, ease: EASE.out } }}
+                    exit={{ opacity: 0, transition: { duration: DUR.reduced } }}
+                  >
+                    <strong role="status">{pickedRows.length === 1 ? '1 seleccionada' : `${pickedRows.length} seleccionadas`}</strong>
+                    <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())}>Quitar selección</Button>
+                    <Button size="sm" icon={Check} onClick={() => onApproveMany(pickedRows)}>Aprobar seleccionadas</Button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
               <DeskTable label="Solicitudes" head={[
+                ...(pickable.length ? [{
+                  key: 'pick',
+                  label: (
+                    <label className={styles.pick}>
+                      <input type="checkbox" checked={allPicked} onChange={pickAll}
+                        ref={(el) => { if (el) el.indeterminate = pickedRows.length > 0 && !allPicked; }}
+                        aria-label="Seleccionar todas las pendientes" />
+                    </label>
+                  ),
+                }] : []),
                 { label: 'Solicitud' },
                 ...(isAdmin && scope === 'all' ? [{ label: 'Persona' }] : []),
                 { label: 'Motivo' },
@@ -176,13 +227,23 @@ export default function RequestsDesk({ allItems, user, requestDetail, rowKey, on
                 { label: 'Estado' },
                 { label: 'Acciones', end: true },
               ]}>
-                {rows.slice(0, limit).map((r) => {
+                {shown.map((r) => {
                   const t = TYPE[r.type] || TYPE.purchase;
                   const st = STATUS[r.status] || STATUS.pending;
                   const busy = busyKey === rowKey(r);
                   const review = isAdmin && r.status === 'pending';
                   return (
                     <tr key={rowKey(r)} data-attention={review || undefined}>
+                      {pickable.length > 0 && (
+                        <td className={styles.pickCell}>
+                          {review && (
+                            <label className={styles.pick}>
+                              <input type="checkbox" checked={picked.has(rowKey(r))} onChange={() => pick(r)} disabled={busy}
+                                aria-label={`Seleccionar ${t.label} de ${r.employeeName || 'empleado'}, ${requestDetail(r)}`} />
+                            </label>
+                          )}
+                        </td>
+                      )}
                       <td className={styles.kind}><CellStack lead={<TypeTile icon={t.icon} tone={t.tone} />} title={t.label} sub={requestDetail(r)} /></td>
                       {isAdmin && scope === 'all' && (
                         <td>

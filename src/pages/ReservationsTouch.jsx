@@ -7,7 +7,7 @@ import {
   Masthead, Spotlight, SpotButton, TabStrip, Toolbar, ToolButton, FeedGroup, FeedItem, ItemAction, Fold,
   TouchEmpty, TouchButton, LeafIcon, TimeLead, STATUS,
 } from '../components/Touch';
-import { fmtDayShort, todayKey } from '../utils/format';
+import { fmtDayShort, isUpcoming, todayKey } from '../utils/format';
 import ReservationsCalendar from './ReservationsCalendar';
 import styles from './ReservationsTouch.module.scss';
 
@@ -82,7 +82,7 @@ export default function ReservationsTouch({
   const isAdmin = user?.role === 'admin';
 
   const mineUpcoming = useMemo(() => reservations
-    .filter((r) => r.employeeId === user?.id && active(r) && r.date >= today)
+    .filter((r) => r.employeeId === user?.id && active(r) && isUpcoming(r))
     .sort(byTime), [reservations, user?.id, today]);
   const next = mineUpcoming[0];
   const toApprove = reservations.filter((r) => r.status === 'pending').length;
@@ -234,7 +234,7 @@ export default function ReservationsTouch({
                 <article key={`${res.type}-${res.id}`} data-motion-panel className={styles.resource}>
                   <div className={styles.resHead}>
                     <div className={styles.resName}>
-                      <h3>{res.name}</h3>
+                      <h2>{res.name}</h2>
                       <p>
                         {res.type === 'vehicle' ? <Car size={13} aria-hidden="true" /> : <MapPin size={13} aria-hidden="true" />}
                         {res.meta || (res.type === 'vehicle' ? 'Vehículo' : 'Sala')}

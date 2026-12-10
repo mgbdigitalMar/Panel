@@ -15,7 +15,8 @@ import {
 const VIEW_KEY = 'margube_team_view';
 const readView = () => { try { return localStorage.getItem(VIEW_KEY) === 'timeline' ? 'timeline' : 'table'; } catch { return 'table'; } };
 import { supabase } from '../../utils/supabase';
-import { downloadCsv, dayFlag } from './MonthHistory';
+import { dayFlag } from './MonthHistory';
+import { downloadCsv } from '../../utils/csv';
 import styles from './Fichaje.module.scss';
 
 const fold = (v) => String(v || '').toLocaleLowerCase('es');

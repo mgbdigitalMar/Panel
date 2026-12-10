@@ -16,7 +16,7 @@ const GROUPS = [
   {
     title: 'Ir a… (pulsa G y después la letra)',
     rows: [
-      { keys: ['G', 'D'], label: 'Dashboard' },
+      { keys: ['G', 'D'], label: 'Inicio' },
       { keys: ['G', 'F'], label: 'Fichaje' },
       { keys: ['F', 'E'], label: 'Fichar la entrada (si aún no has fichado)' },
       { keys: ['G', 'R'], label: 'Reservas' },

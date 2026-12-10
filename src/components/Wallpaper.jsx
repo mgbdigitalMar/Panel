@@ -80,7 +80,7 @@ export function Wallpaper() {
   const glassRef = useRef(null);
   useWallpaperGlass(glassRef, photo);
   return createPortal(
-    <div className={styles.wallpaper} aria-hidden="true">
+    <div className={styles.wallpaper} data-wallpaper aria-hidden="true">
       <div className={styles.scene} />
       {!photo && (
         <>

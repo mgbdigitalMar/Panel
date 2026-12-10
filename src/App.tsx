@@ -1,10 +1,11 @@
 import { Suspense, lazy, useState } from 'react'
-import { ThemeProvider, AuthProvider, AuthCtx, AppCtx, DataProvider, startBootPrefetch } from './context'
+import { ThemeProvider, ThemeCtx, AuthProvider, AuthCtx, AppCtx, DataProvider, startBootPrefetch } from './context'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AnimatePresence, MotionConfig } from 'motion/react'
 import Layout from './components/Layout'
 import { AssistantProvider } from './context/AssistantContext'
 import { BootLoader } from './components/ui'
+import { ErrorBoundary } from './components/ErrorBoundary'
 
 import { loadPage, readyPage, hasPage } from './pageLoaders'
 
@@ -50,9 +51,8 @@ function preloadFirstPage() {
     const stored = JSON.parse(localStorage.getItem('margube_session') || 'null')
     active = Boolean(stored?.id) && Date.now() - stored.lastActivity <= 60 * 1000
   } catch { /* private mode or a corrupt entry: treat as signed out */ }
-  const route = window.location.pathname.slice(1)
-  const notif = new URLSearchParams(window.location.search).has('notif')
-  const name = !active ? 'login' : notif && hasPage(route) ? route : 'dashboard'
+  const route = window.location.pathname.replace(/^\/+|\/+$/g, '')
+  const name = !active ? 'login' : hasPage(route) ? route : 'dashboard'
   loadPage(name).catch(() => { /* the route's own lazy() retries and shows the error */ })
 }
 preloadFirstPage()
@@ -140,10 +140,17 @@ function AppShell() {
 export default function App() {
   return (
     <ThemeProvider>
-      {/* Framer Motion honours prefers-reduced-motion app-wide */}
-      <MotionConfig reducedMotion="user">
-        <AppShell />
-      </MotionConfig>
+      <ThemeCtx.Consumer>
+        {({ accessibility }: any) => (
+          // Framer Motion spares the movement when the system or «Accesibilidad» (Ajustes) asks for it
+          <MotionConfig reducedMotion={accessibility.reduceMotion ? 'always' : 'user'}>
+            {/* Last resort: a failure outside a page (Layout catches those) still shows a way out */}
+            <ErrorBoundary full>
+              <AppShell />
+            </ErrorBoundary>
+          </MotionConfig>
+        )}
+      </ThemeCtx.Consumer>
     </ThemeProvider>
   )
 }

@@ -1,4 +1,5 @@
-import { motion, AnimatePresence, animate, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
+import { motion, AnimatePresence, animate, useMotionValue, useTransform } from 'motion/react';
+import { useReducedMotion } from '../../../motion/useReducedMotion';
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import styles from './Modal.module.scss';
@@ -206,7 +207,7 @@ export function Modal({ open, onClose, title, ariaLabel, children, className, ba
                 </div>
               )}
             </div>
-            <div className={bare ? undefined : styles.content}>
+            <div className={clsx('ui-zoom', !bare && styles.content)}>
               {children}
             </div>
           </motion.div>

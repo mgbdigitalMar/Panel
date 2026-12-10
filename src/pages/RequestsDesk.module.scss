@@ -96,6 +96,36 @@
 }
 
 /* A narrow table: the name may take two lines rather than push the actions off the panel */
-@container desk-table (max-width: 760px) {
+@container desk-table (max-width: 1180px) {
   .person { white-space: normal; }
+}
+
+/* Several pending requests approved at once (admins) */
+.pick {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -6px;
+  cursor: pointer;
+}
+
+.pickCell { width: 32px; }
+
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 20px 14px;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid rgba(var(--accent-rgb), 0.28);
+  border-radius: 16px;
+  background: rgba(var(--accent-rgb), 0.1);
+
+  > strong {
+    flex: 1;
+    font-size: 14px;
+    color: var(--text);
+  }
 }

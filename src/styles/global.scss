@@ -1096,7 +1096,7 @@ input, textarea, [contenteditable] { caret-color: var(--accent); }
   width: 18px;
   height: 18px;
   margin: 0;
-  border: 1.5px solid var(--border-2);
+  border: 1.5px solid rgba(var(--text-rgb), 0.5); // 3:1 on every surface
   border-radius: 6px;
   background: var(--glass-input, transparent);
   vertical-align: middle;
@@ -1126,6 +1126,10 @@ input, textarea, [contenteditable] { caret-color: var(--accent); }
 :where(input[type='checkbox']:checked)::after {
   opacity: 1;
   scale: 1;
+}
+:where(input[type='checkbox']:indeterminate) {
+  border-color: var(--accent);
+  background: linear-gradient(#FFFFFF, #FFFFFF) center / 8px 2px no-repeat var(--accent);
 }
 :where(input[type='checkbox']:focus-visible) {
   outline: none;
@@ -1299,10 +1303,12 @@ html { -webkit-tap-highlight-color: transparent; }
   td { border-bottom-color: var(--border); }
 }
 
-/* Glass on phones: toasts float above the bottom dock */
+/* Toasts float above the assistant's button, and on phones above the bottom dock too */
+[data-appearance='glass'] { --toast-bottom: 92px; }
 @media (max-width: 1366px) {
-  [data-appearance='glass'] { --toast-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  [data-appearance='glass'] { --toast-bottom: 160px; }
 }
 
 @import './glass-intensity';
 @import './mobile-reference';
+@import './accessibility'; // last: the person's preferences win

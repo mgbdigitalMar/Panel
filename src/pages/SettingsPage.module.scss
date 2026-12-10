@@ -112,6 +112,40 @@
   }
 }
 
+/* Text size: three choices, each with a sample at its size */
+.sizeOptions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 4px;
+
+  button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    min-height: 64px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  [data-size='normal'] .sizeSample { font-size: 15px; }
+  [data-size='large'] .sizeSample { font-size: 18px; }
+  [data-size='xlarge'] .sizeSample { font-size: 22px; }
+}
+
+.sizeSample {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.accountLink {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .glassHint { margin-top: 12px; font-size: 12px; color: var(--text-sec); }
 
 .themeGrid {

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import DashboardGlass from './DashboardGlass';
 import DashboardTouch from './DashboardTouch';
 import { useTouch } from '../components/Touch';
-import { todayKey } from '../utils/format';
+import { isUpcoming, todayKey } from '../utils/format';
 import { greetingFor } from '../utils/workday';
 import { useMyWorkday } from '../hooks/useMyWorkday';
 
@@ -173,7 +173,7 @@ export default function DashboardPage() {
 
   const myUpcoming = useMemo(() =>
     reservations
-      .filter(r => r.employeeId === user?.id && r.date >= todayStr && r.status !== 'rejected' && r.status !== 'cancelled')
+      .filter(r => r.employeeId === user?.id && isUpcoming(r) && r.status !== 'rejected' && r.status !== 'cancelled')
       .sort((a, b) => (a.date + (a.timeStart || '')).localeCompare(b.date + (b.timeStart || '')))
       .slice(0, 3),
   [reservations, user?.id, todayStr]);

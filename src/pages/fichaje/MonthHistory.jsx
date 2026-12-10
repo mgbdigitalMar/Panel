@@ -9,6 +9,8 @@ import {
   summarizeRange, formatMinutes, formatClock, madridTime, madridDayKey, monthStart, monthEnd, addDays,
   timeReportRows, TIME_REPORT_HEADERS, CLOCK_KINDS, canSignMonth,
 } from '../../../shared/services/timeTracking.js';
+import { downloadCsv } from '../../utils/csv';
+import { capitalize } from '../../utils/format';
 import styles from './Fichaje.module.scss';
 
 const VIEW_KEY = 'margube_month_view';
@@ -28,18 +30,6 @@ function calendarTone(d) {
 
 const monthTitle = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const dayTitle = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
-
-/** CSV with semicolons and a UTF-8 BOM, like the rest of the intranet's exports */
-export function downloadCsv(filename, headers, rows) {
-  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const text = [headers.map(q).join(';'), ...rows.map((r) => r.map(q).join(';'))].join('\r\n');
-  const url = URL.createObjectURL(new Blob([`﻿${text}`], { type: 'text/csv;charset=utf-8;' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 /** What a day needs attention for, in words (never colour alone) */
 export function dayFlag(d) {
@@ -91,7 +81,7 @@ export default function MonthHistory({
       <button type="button" className={styles.iconBtn} onClick={() => setMonth(addDays(from, -1))} aria-label="Mes anterior">
         <ChevronLeft size={18} aria-hidden="true" />
       </button>
-      <strong aria-live="polite">{monthTitle(from)}</strong>
+      <strong aria-live="polite">{capitalize(monthTitle(from))}</strong>
       <button type="button" className={styles.iconBtn} onClick={() => setMonth(addDays(to, 1))} disabled={isCurrent} aria-label="Mes siguiente">
         <ChevronRight size={18} aria-hidden="true" />
       </button>
@@ -125,7 +115,7 @@ export default function MonthHistory({
   const calendar = (
     <div className={styles.calendar}>
       <div className={styles.calHead} aria-hidden="true">{WEEK_HEAD.map((w) => <span key={w}>{w}</span>)}</div>
-      <div className={styles.calGrid} role="list" aria-label={`Días de ${monthTitle(from)}`}>
+      <div className={styles.calGrid} role="group" aria-label={`Días de ${monthTitle(from)}`}>
         {Array.from({ length: (new Date(`${from}T12:00:00Z`).getUTCDay() + 6) % 7 }, (_, i) => <span key={`b${i}`} aria-hidden="true" />)}
         {days.map((d) => {
           const flag = dayFlag(d);
@@ -134,7 +124,7 @@ export default function MonthHistory({
           const wd = DAY_NAMES[(new Date(`${d.dayKey}T12:00:00Z`).getUTCDay() + 6) % 7];
           const words = `${wd} ${n}: ${d.events.length ? `${formatMinutes(d.workedMinutes)} trabajadas` : 'sin fichajes'}${d.expectedMinutes ? ` de ${formatMinutes(d.expectedMinutes)}` : ''}${flag ? `, ${flag.text}` : d.diffMinutes ? `, ${formatMinutes(d.diffMinutes, { signed: true })}` : ''}`;
           return (
-            <button key={d.dayKey} type="button" role="listitem" className={styles.calDay} data-tone={tone} data-today={d.dayKey === today || undefined}
+            <button key={d.dayKey} type="button" className={styles.calDay} data-tone={tone} data-today={d.dayKey === today || undefined}
               disabled={d.future || !onCorrect} onClick={() => onCorrect?.(d.dayKey)} aria-label={`${words}${onCorrect && !d.future ? '. Pulsa para corregir' : ''}`}>
               <b>{n}</b>
               {d.events.length > 0 && <strong>{formatClock(d.workedMinutes)}</strong>}
@@ -204,7 +194,7 @@ export default function MonthHistory({
           const flag = dayFlag(d);
           return (
             <tr key={d.dayKey} data-attention={flag && flag.tone !== 'neutral' && flag.tone !== 'accent' ? true : undefined}>
-              <td className={styles.nowrap} style={{ textTransform: 'capitalize' }}>{dayTitle(d.dayKey)}</td>
+              <td className={styles.nowrap}>{capitalize(dayTitle(d.dayKey))}</td>
               <td className={styles.num}>{d.firstIn ? madridTime(d.firstIn) : '—'}</td>
               <td className={styles.num}>{d.lastOut ? madridTime(d.lastOut) : '—'}</td>
               <td className={styles.num}>{formatClock(d.breakMinutes)}</td>
@@ -249,8 +239,8 @@ export default function MonthHistory({
       {viewSwitch}
       {state === 'ready' && totals.workedDays > 0 && (
         touch
-          ? <TouchButton icon={Download} onClick={exportMonth}>CSV</TouchButton>
-          : <Button variant="ghost" icon={Download} onClick={exportMonth}>Descargar CSV</Button>
+          ? <TouchButton icon={Download} onClick={exportMonth}>Excel</TouchButton>
+          : <Button variant="ghost" icon={Download} onClick={exportMonth}>Descargar Excel</Button>
       )}
       {/* A closed month prints from its sign-off block; the month in progress, from here */}
       {state === 'ready' && !canSignMonth(from) && totals.workedDays > 0 && (

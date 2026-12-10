@@ -57,7 +57,8 @@ export default function EmployeesDesk({ employees, user, query, setQuery, canSee
 
   const depts = useMemo(() => [...new Set(employees.map((e) => e.dept).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [employees]);
   const inDept = employees.filter((e) => dept === 'all' || e.dept === dept);
-  const countMode = (k) => inDept.filter((e) => modeKey(e.workMode) === k).length;
+  const inMode = (k) => inDept.filter((e) => modeKey(e.workMode) === k);
+  const countMode = (k) => inMode(k).length;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('es');
@@ -105,6 +106,7 @@ export default function EmployeesDesk({ employees, user, query, setQuery, canSee
         <DeskMetrics label="Dónde trabaja hoy (pulsa para filtrar)" items={Object.entries(WORK_MODES).map(([k, m]) => ({
           label: k === 'Office' ? 'En oficina' : k === 'remoto' ? 'En remoto' : 'Trabajo externo',
           value: countMode(k),
+          people: inMode(k),
           tone: m.tone,
           hint: k === 'Office' ? 'Presencial en sede' : k === 'remoto' ? 'Teletrabajo' : 'Clientes y ruta',
           onClick: () => toggleMode(k),

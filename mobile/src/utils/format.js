@@ -16,6 +16,14 @@ export function toISODate(d = new Date()) {
 }
 export const todayISO = () => toISODate(new Date());
 
+/** Whether a booking is still ahead or under way: one of today's that has ended is not «upcoming». */
+export function isUpcoming(booking, now = new Date()) {
+  const today = toISODate(now);
+  if (booking.date !== today) return booking.date > today;
+  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return !booking.timeEnd || booking.timeEnd > hm;
+}
+
 /** Parse YYYY-MM-DD (or a full ISO timestamp) into a local Date. */
 export function parseDate(value) {
   if (!value) return null;

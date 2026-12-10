@@ -64,7 +64,7 @@ export function HorasDeskHeader({ view, setView, isAdmin, teamPending = 0, onExp
           </div>
           </IndicatorGroup>
         )}
-        {canExport && <Button variant="secondary" icon={Download} onClick={onExport}>Exportar CSV</Button>}
+        {canExport && <Button variant="secondary" icon={Download} onClick={onExport}>Descargar Excel</Button>}
       </div>
     </header>
   );

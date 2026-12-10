@@ -2,9 +2,10 @@ import clsx from 'clsx';
 import styles from './Avatar.module.scss';
 import { useMemo, useState } from 'react';
 
+// White initials read on all of them (4.5:1 or more)
 const AVATAR_COLORS = [
-  '#6366F1', '#EC4899', '#14B8A6', '#F97316',
-  '#8B5CF6', '#EF4444', '#10B981', '#3B82F6'
+  '#4F46E5', '#BE185D', '#0F766E', '#C2410C',
+  '#7C3AED', '#B91C1C', '#047857', '#1D4ED8'
 ];
 
 /**

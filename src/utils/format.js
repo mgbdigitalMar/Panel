@@ -61,6 +61,19 @@ export function todayKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Whether a booking is still ahead or under way: one of today's that has ended is not «upcoming». */
+export function isUpcoming(booking, now = new Date()) {
+  const today = todayKey(now);
+  if (booking.date !== today) return booking.date > today;
+  const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return !booking.timeEnd || booking.timeEnd > hm;
+}
+
+/** «jueves, 10 de diciembre» → «Jueves, 10 de diciembre» (CSS capitalize would write «De Diciembre»). */
+export function capitalize(text) {
+  return text ? text.charAt(0).toLocaleUpperCase('es') + text.slice(1) : '';
+}
+
 /** Hours as h:mm: 1.5 → "1:30"; with `sign`, "+1:30" / "−1:30". */
 export function fmtHM(hours, sign) {
   const n = Number(hours) || 0;

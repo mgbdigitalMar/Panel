@@ -117,7 +117,7 @@ export async function runHrFoundationsTests() {
 
   // 4. Migración
   const root = process.cwd();
-  const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
+  const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8').replace(/\r\n/g, '\n');
   const sql = read('supabase', 'migrations', '20261123130000_hr_foundations.sql');
   assert('Departamentos: lectura para la plantilla, escritura solo admins', sql.includes('departments_select on public.departments for select to authenticated\n  using (public.is_employee())') && sql.includes('using (public.is_admin()) with check (public.is_admin())'));
   assert('Las fichas referencian el departamento y siguen su nombre', sql.includes('references public.departments (name) on update cascade on delete restrict'));

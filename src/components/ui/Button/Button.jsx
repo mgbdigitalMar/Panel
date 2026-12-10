@@ -1,4 +1,5 @@
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
+import { useReducedMotion } from '../../../motion/useReducedMotion';
 import clsx from 'clsx';
 import styles from './Button.module.scss';
 import { Spinner } from '../Loader/Loader';

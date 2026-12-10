@@ -6,6 +6,9 @@ import { Check, X, FileText, Home, Briefcase, ShoppingCart, Calendar } from 'luc
 import styles from './RequestsPage.module.scss';
 import clsx from 'clsx';
 import { fmtDate, fmtRange, fmtMoney, plural, todayKey } from '../utils/format';
+import { downloadCsv } from '../utils/csv';
+import { useSaveDraft, useStoredDraft } from '../hooks/useDraft';
+import { DraftNote } from '../components/DraftNote';
 import { useTouch } from '../components/Touch';
 import RequestsTouch from './RequestsTouch';
 import RequestsDesk from './RequestsDesk';
@@ -24,6 +27,8 @@ function requestDetail(r) {
   return [r.item, r.amount != null && r.amount !== '' ? fmtMoney(r.amount) : null].filter(Boolean).join(' · ') || '—';
 }
 
+const EMPTY_FORM = { startDate: '', endDate: '', date: '', reason: '', item: '', amount: '', acceptedTerms: false };
+
 // Requests and personal days live in separate tables, so ids can repeat across them
 const rowKey = (r) => `${r.type === 'asuntos_propios' ? 'pd' : 'rq'}-${r.id}`;
 
@@ -34,21 +39,31 @@ export default function RequestsPage() {
   const { uploadDocumentFile } = useDocuments();
   const { announce } = useNotifs();
   
-  const [showModal, setShowModal] = useState(false);
-  const [reqType, setReqType]     = useState('asuntos_propios');
+  // The form as it was left, if the session closed or the page was left half-way
+  const draft = useStoredDraft('solicitud');
+  const [draftNote, setDraftNote] = useState(Boolean(draft));
+  const [showModal, setShowModal] = useState(Boolean(draft?.open));
+  const [reqType, setReqType]     = useState(draft?.reqType || 'asuntos_propios');
   const [loading, setLoading]     = useState(false);
-  const [form, setForm]           = useState({ startDate: '', endDate: '', date: '', reason: '', item: '', amount: '', acceptedTerms: false });
+  const [form, setForm]           = useState({ ...EMPTY_FORM, ...draft?.form });
   const [file, setFile]           = useState(null);
   const [itemToDelete, setItemToDelete] = useState(null);
   const [formError, setFormError] = useState('');
 
-  // ?nueva=1 (search, shortcuts) opens the request form straight away
+  // Accepting the conditions is never restored: it has to be read and ticked again
+  const { acceptedTerms: _accepted, ...written } = form;
+  useSaveDraft('solicitud', Object.values(written).some(Boolean) ? { open: showModal, reqType, form: written } : null);
+  const startOver = () => { setForm(EMPTY_FORM); setFormError(''); setDraftNote(false); };
+
+  // ?nueva=1 (search, shortcuts) opens the request form straight away; ?q= searches the list
   const [searchParams, setSearchParams] = useSearchParams();
+  const [initialQuery, setInitialQuery] = useState({ text: '' });
   useEffect(() => {
-    if (searchParams.get('nueva') === '1') {
-      setShowModal(true);
-      setSearchParams({}, { replace: true });
-    }
+    const q = searchParams.get('q');
+    if (searchParams.get('nueva') === '1') setShowModal(true);
+    else if (q) setInitialQuery({ text: q });
+    else return;
+    setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams]);
 
   const [conditionsRead, setConditionsRead] = useState(false);
@@ -94,26 +109,22 @@ export default function RequestsPage() {
 
   const exportRequestsCSV = (rows) => {
     const headers = ['Empleado', 'Tipo', 'Detalle', 'Estado', 'Fecha solicitud'];
-    const lines = [
-      headers.join(';'),
-      ...rows.map(r => {
+    downloadCsv(
+      `solicitudes-${todayKey()}.csv`,
+      headers,
+      rows.map(r => {
         const typeLabel = r.type === 'asuntos_propios' ? 'Asuntos Propios' : r.type === 'remoto' ? 'Remoto' : r.type === 'external' ? 'Trabajo Externo' : 'Compra';
         const detail = requestDetail(r);
         const status = r.status === 'approved' ? 'Aprobada' : r.status === 'rejected' ? 'Rechazada' : 'Pendiente';
         return [
           r.employeeName || '—',
           typeLabel,
-          `"${detail.replace(/"/g, '""')}"`,
+          detail,
           status,
           r.createdAt ? new Date(r.createdAt).toLocaleDateString('es-ES') : ''
-        ].join(';');
+        ];
       }),
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url;
-    a.download = `solicitudes-${new Date().toISOString().slice(0,10)}.csv`;
-    a.click(); URL.revokeObjectURL(url);
+    );
   };
 
   // Required fields per type; null when the form can be sent
@@ -174,7 +185,7 @@ export default function RequestsPage() {
       return;
     }
     setShowModal(false);
-    setForm({ startDate: '', endDate: '', date: '', reason: '', item: '', amount: '', acceptedTerms: false });
+    startOver();
     setFile(null);
     setFormError('');
     announce('✅', 'Solicitud enviada. Te avisaremos cuando se revise.');
@@ -186,9 +197,10 @@ export default function RequestsPage() {
   // Rejecting can't be undone from here and notifies the person: it asks first, as in the app
   const [toReject, setToReject] = useState(null);
 
-  const changeStatus = async (r, status) => {
+  // Resolves to whether it was saved. `quiet`: the caller says the result (several at once).
+  const changeStatus = async (r, status, { quiet = false } = {}) => {
     const key = rowKey(r);
-    if (inFlight.current.has(key)) return;
+    if (inFlight.current.has(key)) return false;
     inFlight.current.add(key);
     setBusyKey(key);
     const res = r.type === 'asuntos_propios'
@@ -197,10 +209,20 @@ export default function RequestsPage() {
     inFlight.current.delete(key);
     setBusyKey(null);
     // Failures are already announced by the data layer
-    if (!res?.error) {
+    if (!res?.error && !quiet) {
       const who = r.employeeId === user?.id ? '' : ` Se ha avisado a ${(r.employeeName || 'la persona').split(' ')[0]}.`;
       announce(status === 'approved' ? '✅' : '❌', `${status === 'approved' ? 'Solicitud aprobada' : 'Solicitud rechazada'}.${who}`);
     }
+    return !res?.error;
+  };
+
+  // Several approved at once (admins): one confirmation and one message for all of them
+  const [toApprove, setToApprove] = useState(null);
+  const approveMany = async (rows) => {
+    let done = 0;
+    for (const r of rows) if (await changeStatus(r, 'approved', { quiet: true })) done += 1;
+    if (done) announce('✅', done === 1 ? '1 solicitud aprobada.' : `${done} solicitudes aprobadas. Se ha avisado a cada persona.`);
+    if (done < rows.length) announce('❌', `No se ${rows.length - done === 1 ? 'ha podido aprobar 1 solicitud. Sigue pendiente.' : `han podido aprobar ${rows.length - done} solicitudes. Siguen pendientes.`}`, 7000);
   };
 
   const typeLabelOf = (r) => (r.type === 'asuntos_propios' ? 'Asuntos propios' : r.type === 'remoto' ? 'Trabajo en remoto' : r.type === 'external' ? 'Trabajo externo' : 'Compra');
@@ -229,6 +251,8 @@ export default function RequestsPage() {
         />
       ) : (
         <RequestsDesk
+          initialQuery={initialQuery}
+          onApproveMany={setToApprove}
           allItems={allItems}
           user={user}
           requestDetail={requestDetail}
@@ -244,6 +268,7 @@ export default function RequestsPage() {
       )}
 
       <Modal open={showModal} onClose={() => setShowModal(false)} title="Nueva solicitud">
+        {draftNote && <DraftNote onDiscard={startOver} />}
         <div className={styles.typeButtons}>
           {[
             { id: 'asuntos_propios', label: 'Asuntos Propios', icon: Calendar, desc: 'Día personal' },
@@ -266,7 +291,7 @@ export default function RequestsPage() {
         </div>
 
         {reqType === 'external' || reqType === 'remoto' ? (
-          <>
+          <div className={styles.fields}>
             <div className={styles.modalAlert}>
               <div className={styles.modalAlertHeader}>
                 <div className={styles.modalAlertIcon}>
@@ -329,9 +354,9 @@ export default function RequestsPage() {
             )}
             <Textarea label="Motivo" value={form.reason} onChange={v => setForm({ ...form, reason: v })}
               placeholder={reqType === 'remoto' ? 'Explica el motivo del trabajo en remoto...' : 'Explica el lugar y motivo del trabajo externo...'} />
-          </>
+          </div>
         ) : reqType === 'asuntos_propios' ? (
-          <>
+          <div className={styles.fields}>
             <div className={styles.modalWarningAlert}>
               <h4 className={styles.modalWarningTitle}>Solicitud de Día de Asuntos Propios</h4>
               <p className={styles.modalWarningSubtitle}>
@@ -383,13 +408,13 @@ export default function RequestsPage() {
                 Declaro que el motivo indicado corresponde a un asunto personal que no puede realizarse fuera de la jornada laboral.
               </span>
             </label>
-          </>
+          </div>
         ) : (
-          <>
+          <div className={styles.fields}>
             <Input label="Artículo / servicio" value={form.item} onChange={v => setForm({ ...form, item: v })} placeholder="Ej: Licencia software, material de oficina..." required />
             <Input label="Importe estimado (€)" value={form.amount} onChange={v => setForm({ ...form, amount: v })} type="number" min="0.01" step="0.01" required />
             <Textarea label="Justificación" value={form.reason} onChange={v => setForm({ ...form, reason: v })} placeholder="Explica para qué se necesita y su impacto..." />
-          </>
+          </div>
         )}
 
         {formError && <div className={clsx(styles.errorAlert, 'appear')} role="alert">{formError}</div>}
@@ -411,6 +436,17 @@ export default function RequestsPage() {
         }} 
         title="Eliminar solicitud"
         message="¿Estás seguro de que deseas eliminar esta solicitud? Esta acción no se puede deshacer."
+      />
+
+      <ConfirmModal
+        isOpen={!!toApprove}
+        onClose={() => setToApprove(null)}
+        onConfirm={() => approveMany(toApprove)}
+        icon={Check}
+        isDanger={false}
+        title={toApprove?.length === 1 ? 'Aprobar 1 solicitud' : `Aprobar ${toApprove?.length || 0} solicitudes`}
+        message={toApprove ? `De ${[...new Set(toApprove.map((r) => r.employeeName || 'empleado'))].join(', ')}. Se avisará a cada persona de que ha sido aprobada.` : ''}
+        confirmText="Aprobar"
       />
 
       <ConfirmModal

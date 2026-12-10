@@ -66,8 +66,12 @@ export async function updatePersonalDayStatus(supabase, id, status, reviewedBy) 
 
 /** Also removes the attached file (`fileRef`, the stored reference; the signed URL also works). */
 export async function deletePersonalDay(supabase, id, fileRef) {
-  await removeStorageFile(supabase, fileRef);
   const { error } = await supabase.from('personal_days').delete().eq('id', id);
-  if (error) console.error('deletePersonalDay:', error);
-  return { error };
+  if (error) {
+    console.error('deletePersonalDay:', error);
+    return { error };
+  }
+  // The file goes last (see deleteDocument)
+  await removeStorageFile(supabase, fileRef);
+  return { error: null };
 }

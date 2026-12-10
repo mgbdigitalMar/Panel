@@ -100,7 +100,7 @@ $header-h-mobile: 64px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--danger);
+  background: var(--badge);
   color: #FFFFFF;
   font-size: 10.5px;
   font-weight: 700;
@@ -129,6 +129,14 @@ $header-h-mobile: 64px;
     padding-left: 104px;
   }
 
+  /* With the names showing, the rail is 232 px wide */
+  .railOpen .main { padding-left: 264px; }
+  .railOpen .main > header { left: 264px; }
+
+  /* The page glides to its new place when the person opens or closes the rail */
+  .railMoved .panel { animation: panel-from-right 0.24s var(--ease-out); }
+  .railMoved.railOpen .panel { animation-name: panel-from-left; }
+
   .main .panel {
     min-height: 0;
     overflow-y: auto;
@@ -136,6 +144,8 @@ $header-h-mobile: 64px;
     scrollbar-gutter: stable;
     /* The page starts under the floating bar and scrolls beneath it */
     padding-top: calc(#{$header-h} + clamp(12px, 1.6vw, 24px));
+    /* The end of the page clears the assistant's button */
+    padding-bottom: 96px;
   }
 
   /* Transparent top bar: it floats over the page (only its glass pills show), so the content
@@ -147,6 +157,9 @@ $header-h-mobile: 64px;
     right: 0;
   }
 }
+
+@keyframes panel-from-left { from { transform: translateX(-48px); opacity: 0.6; } }
+@keyframes panel-from-right { from { transform: translateX(48px); opacity: 0.6; } }
 
 /* The page floats over the wallpaper: no panel of its own */
 .panel {

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useReducedMotion } from '../../motion/useReducedMotion';
 import { LogIn, LogOut, Coffee, Play, CheckCircle2, PauseCircle, RotateCcw } from 'lucide-react';
 import {
   CLOCK_KINDS, CLOCK_STATES, STOP_TYPES, clockState, summarizeDay, expectedMinutes, formatMinutes, madridDayKey, madridTime, stopError,
 } from '../../../shared/services/timeTracking.js';
+import { capitalize } from '../../utils/format';
 import styles from './Fichaje.module.scss';
 
 const ICONS = { in: LogIn, break_start: Coffee, break_end: Play, stop_start: PauseCircle, stop_end: RotateCcw, out: LogOut };
-const dateLine = (now) => now.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', weekday: 'long', day: 'numeric', month: 'long' });
+const dateLine = (now) => capitalize(now.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', weekday: 'long', day: 'numeric', month: 'long' }));
 
 /** Ticks every second while mounted (only this card re-renders). */
 function useNow() {

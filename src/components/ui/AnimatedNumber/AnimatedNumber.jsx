@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
-import { animate, useReducedMotion } from 'motion/react';
+import { animate } from 'motion/react';
+import { useReducedMotion } from '../../../motion/useReducedMotion';
 
 import { EASE } from '../../../motion/tokens';
 

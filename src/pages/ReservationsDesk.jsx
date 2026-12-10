@@ -8,7 +8,7 @@ import {
   DeskTable, CellStack, TypeTile, StatusPill, RowAction, RowActions, DeskEmpty, ShowMore,
 } from '../components/Desk';
 import ReservationsCalendar from './ReservationsCalendar';
-import { todayKey } from '../utils/format';
+import { isUpcoming, todayKey } from '../utils/format';
 import styles from './ReservationsDesk.module.scss';
 
 const STATUS = {
@@ -69,7 +69,7 @@ export default function ReservationsDesk({
   const nowMins = now.getHours() * 60 + now.getMinutes();
 
   const mineUpcoming = useMemo(() => reservations
-    .filter((r) => r.employeeId === user?.id && active(r) && r.date >= today)
+    .filter((r) => r.employeeId === user?.id && active(r) && isUpcoming(r))
     .sort(byTime), [reservations, user?.id, today]);
   const next = mineUpcoming[0];
   const toReview = reservations.filter((r) => r.status === 'pending').length;

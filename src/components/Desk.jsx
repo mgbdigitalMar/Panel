@@ -5,6 +5,8 @@ import { LEAF_PATH, VEIN_PATH } from './ui/Loader/Loader';
 import { useAutoAnimate } from '@formkit/auto-animate/react';
 import { ActiveIndicator, IndicatorGroup } from '../motion/ActiveIndicator';
 import { LIST_MOTION } from '../motion/tokens';
+import { useListMotionSwitch } from '../motion/useReducedMotion';
+import { Avatar } from './ui/Avatar/Avatar';
 import { Select } from './ui/Select/Select';
 import styles from './Desk.module.scss';
 
@@ -44,7 +46,7 @@ export function DeskHeader({ icon, eyebrow, kicker, title, desc, actions }) {
 
 /**
  * Key figures in one glass bar. An item with `onClick` filters the page (aria-pressed, `active`),
- * so a figure and its filter are the same control.
+ * so a figure and its filter are the same control. `people`: who the figure counts, as faces.
  */
 export function DeskMetrics({ items, label }) {
   return (
@@ -58,6 +60,12 @@ export function DeskMetrics({ items, label }) {
             </span>
             <strong className={styles.metricValue}>{it.value}</strong>
             {it.hint && <span className={styles.metricHint}>{it.hint}</span>}
+            {it.people?.length > 0 && (
+              <span className={styles.metricPeople} aria-hidden="true">
+                {it.people.slice(0, 5).map((person) => <Avatar key={person.id} initials={person.avatar} src={person.avatarUrl} size={32} />)}
+                {it.people.length > 5 && <small>+{it.people.length - 5}</small>}
+              </span>
+            )}
           </>
         );
         return it.onClick ? (
@@ -288,7 +296,8 @@ export const optionalCol = styles.optional;
 /** Dense table for a panel: sticky head, hover rows, horizontal scroll if it ever needs it. */
 export function DeskTable({ head, children, label }) {
   // Rows that a filter, a search or a review adds, removes or reorders move instead of jumping
-  const [body] = useAutoAnimate(LIST_MOTION);
+  const [body, animateRows] = useAutoAnimate(LIST_MOTION);
+  useListMotionSwitch(animateRows);
   return (
     <div className={styles.tableWrap}>
       <table className={styles.table} aria-label={label}>

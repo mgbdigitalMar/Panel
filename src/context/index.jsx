@@ -1,8 +1,9 @@
 import { notificationPresentation } from '../../shared/services/notificationPresentation.js';
 import { GLASS_STORAGE_KEY, normalizeGlass } from '../../shared/config/glass.js';
-import { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react'
 import { flushSync } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { hasPage } from '../pageLoaders'
 import { supabase } from '../utils/supabase'
 import {
   showSystemNotification, playNotificationSound, notificationsEnabled,
@@ -29,6 +30,8 @@ import {
   DOCUMENTS_BUCKET, SIGNED_URL_REFRESH_MS,
 } from '../../shared/services/storageFiles.js'
 import { toUserMessage } from '../../shared/utils/errors.js'
+import { clearDrafts } from '../utils/drafts'
+import { applyAccessibility, normalizeAccessibility, readAccessibility, saveAccessibility } from '../utils/accessibility'
 import { startLiquidRefraction } from '../glass/liquidRefraction'
 import { supportsWebGLGlass } from '../glass/webglSupport'
 
@@ -55,6 +58,15 @@ export function ThemeProvider({ children }) {
   }, [glassIntensity]);
   const setGlassIntensity = (value) => setGlassState(normalizeGlass(value));
 
+  // «Accesibilidad» in Ajustes: text size, contrast and movement, on this device
+  const [accessibility, setAccessibilityState] = useState(readAccessibility);
+  useLayoutEffect(() => { applyAccessibility(accessibility); }, [accessibility]);
+  const setAccessibility = (changes) => setAccessibilityState((prev) => {
+    const next = normalizeAccessibility({ ...prev, ...changes });
+    saveAccessibility(next);
+    return next;
+  });
+
   // The refraction engine (glass/liquidRefraction.js): the chrome (header buttons, dock, rail) bends
   // what is behind it with a composited backdrop-filter, all the time, scroll included. «Intenso»
   // adds the WebGL glass under the cards (Wallpaper.jsx). liquid-glass-react was tried as a layer
@@ -62,7 +74,7 @@ export function ThemeProvider({ children }) {
   // something moved behind it, and on a desktop GPU (Brave, RTX 3050) hovering the cards fell to
   // ~20 fps and changing section to ~25 fps, against ~140 fps with this engine.
   useEffect(() => {
-    if (glassIntensity === 'off') return undefined;
+    if (glassIntensity === 'off' || accessibility.contrast) return undefined;
     // «Intenso» bends the chrome's rim more than twice as much as «Normal» (1.6 against 0.72)
     const options = glassIntensity === 'strong'
       ? (supportsWebGLGlass() ? { only: '[data-liquid]', strength: 1.6 } : { strength: 1.6 })
@@ -79,7 +91,7 @@ export function ThemeProvider({ children }) {
     sync();
     reduced.addEventListener?.('change', sync);
     return () => { reduced.removeEventListener?.('change', sync); stop(); };
-  }, [glassIntensity]);
+  }, [glassIntensity, accessibility.contrast]);
 
   const applyMode = (m) => {
     const resolved = resolveTheme(m);
@@ -134,7 +146,7 @@ export function ThemeProvider({ children }) {
   };
   const theme = resolveTheme(mode);
 
-  return <ThemeCtx.Provider value={{ theme, mode, setMode, glassIntensity, setGlassIntensity }}>{children}</ThemeCtx.Provider>
+  return <ThemeCtx.Provider value={{ theme, mode, setMode, glassIntensity, setGlassIntensity, accessibility, setAccessibility }}>{children}</ThemeCtx.Provider>
 }
 export function useTheme() { return useContext(ThemeCtx) }
 
@@ -580,8 +592,7 @@ const [readIds, setReadIds] = useState(() => {
     let lastSoundAt = 0
     const pushNotif = (icon, msg) => {
       const id = Date.now() + Math.random()
-      setLiveNotifs(prev => [{ id, icon, msg }, ...prev.slice(0, 4)])
-      setTimeout(() => setLiveNotifs(prev => prev.filter(n => n.id !== id)), 6000)
+      setLiveNotifs(prev => [{ id, icon, msg, ms: 6000 }, ...prev.slice(0, 4)])
 
       if (Date.now() - lastSoundAt > 1500) {
         lastSoundAt = Date.now()
@@ -784,9 +795,10 @@ const [readIds, setReadIds] = useState(() => {
   const deleteRequest = async (id, type) => {
     if (type === 'asuntos_propios') {
       const p = personalDays.find(d => String(d.id) === String(id));
-      await removeStorageFile(p)
       const { error } = await supabase.from('personal_days').delete().eq('id', id);
       if (error) { console.error('deleteRequest (personal_day):', error); return reportError(error) }
+      // The file goes last: a delete that fails must not leave the row pointing at a file that is gone
+      await removeStorageFile(p)
       await fetchPersonalDays();
     } else {
       const { error } = await supabase.from('requests').delete().eq('id', id);
@@ -955,9 +967,9 @@ const [readIds, setReadIds] = useState(() => {
 
   const deleteDocument = async (id) => {
     const doc = documents.find(d => String(d.id) === String(id));
-    await removeStorageFile(doc)
     const { error } = await supabase.from('documents').delete().eq('id', id)
     if (error) { console.error('deleteDocument:', error); return reportError(error) }
+    await removeStorageFile(doc) // last, as above
     await fetchDocuments()
     return { error: null }
   }
@@ -1030,9 +1042,10 @@ const [readIds, setReadIds] = useState(() => {
   // Confirms the person's own action (no sound: they just did it)
   const announce = (icon, msg, ms = 4000) => {
     const id = Date.now() + Math.random()
-    setLiveNotifs(prev => [{ id, icon, msg }, ...prev.slice(0, 4)])
-    setTimeout(() => setLiveNotifs(prev => prev.filter(n => n.id !== id)), ms)
+    setLiveNotifs(prev => [{ id, icon, msg, ms }, ...prev.slice(0, 4)])
   }
+  // Each toast counts its own time on screen (LiveToastContainer), which stops while it is being read
+  const dismissNotif = useCallback((id) => setLiveNotifs(prev => prev.filter(n => n.id !== id)), [])
 
   // A write that failed (permissions, a database check, the network) is said on
   // screen: the pages calling these actions used to show nothing at all
@@ -1067,7 +1080,7 @@ const [readIds, setReadIds] = useState(() => {
   const hourValue = useMemo(() => ({ hourCompensations, createHourCompensation, updateHourCompensationStatus, deleteHourCompensation }), [hourCompensations, employees]);
   const pdValue = useMemo(() => ({ personalDays, createPersonalDay, updatePersonalDayStatus }), [personalDays, employees]);
   const newsValue = useMemo(() => ({ news, createNews, updateNews, deleteNews }), [news]);
-  const notifValue = useMemo(() => ({ notifications, unreadCount, notifHasMore, loadMoreNotifications, markNotifRead, markAllNotifsRead, readIds, markRead, markAllRead, liveNotifs, announce }), [notifications, unreadCount, notifHasMore, readIds, liveNotifs, user?.id]);
+  const notifValue = useMemo(() => ({ notifications, unreadCount, notifHasMore, loadMoreNotifications, markNotifRead, markAllNotifsRead, readIds, markRead, markAllRead, liveNotifs, announce, dismissNotif }), [notifications, unreadCount, notifHasMore, readIds, liveNotifs, user?.id]);
   const syncValue = useMemo(() => ({ loadingData, loadFailed, refresh: refetchAll }), [loadingData, loadFailed]);
 
   const contextValue = useMemo(() => ({
@@ -1108,6 +1121,13 @@ export function useDataSync() { return useContext(DataSyncCtx) }
 
 export const AuthCtx = createContext()
 
+/** The open page's address, or null when it is not one of the app's pages (login, an unknown path) */
+function currentPagePath() {
+  const { pathname, search } = window.location
+  const name = pathname.replace(/^\/+|\/+$/g, '')
+  return hasPage(name) && name !== 'login' && name !== 'changePassword' ? pathname + search : null
+}
+
 export function AuthProvider({ children }) {
   const navigate = useNavigate();
   const [user, setUser]                     = useState(null)
@@ -1120,11 +1140,9 @@ export function AuthProvider({ children }) {
   // A ref, not state: activity events fire on every mouse move and must not re-render the app
   const lastActivityRef = useRef(Date.now())
   const markerWrittenRef = useRef(0)
-  // Restoring the session lands on /dashboard: a tapped push (/ruta?notif=<id>) is kept to open it
-  // afterwards, also when the person has to sign in first
-  const pendingPathRef = useRef(
-    new URLSearchParams(window.location.search).has('notif') ? window.location.pathname + window.location.search : null
-  )
+  // Where to go once the session is restored or the person signs in: the page that was open (a
+  // reload, a link, a tapped push /ruta?notif=<id>), or /dashboard when it was none of the app's
+  const pendingPathRef = useRef(currentPagePath())
   const setLastActivity = useCallback((t = Date.now()) => { lastActivityRef.current = t }, [])
   const [idleLeft, setIdleLeft] = useState(null) // seconds shown in the warning; null = hidden
 
@@ -1367,6 +1385,9 @@ export function AuthProvider({ children }) {
     const bc = new BroadcastChannel('margube_sessions')
     bc.postMessage({ type: 'logout' })
     bc.close()
+    // Signed out for being idle: signing in again returns to the same page
+    pendingPathRef.current = keepDevice ? currentPagePath() : null
+    if (!keepDevice) clearDrafts()
     setUser(null)
     setEmployeesState([])
     setNeedsOnboarding(false)

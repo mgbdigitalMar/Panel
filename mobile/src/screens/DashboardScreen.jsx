@@ -21,7 +21,7 @@ import { BigFigure, CapsuleBars, InfoTile } from '../components/common/Bento';
 import { ActionGrid, Avatar, IconTile, Pill, ProgressBar, Row, SectionHead, WashCard } from '../components/common/UI';
 import { usePendingApprovals } from '../hooks/usePendingApprovals';
 import { buildRequestItems, hourStats, personalDaysSummary, requestTitle, requestDetail, REQUEST_TONE } from '../utils/domain';
-import { fmtHM, fmtHMSigned, firstName, greeting, todayISO, parseDate, toISODate, addDays, startOfWeek, MONTHS, MONTHS_SHORT, DAYS, DAYS_SHORT } from '../utils/format';
+import { fmtHM, fmtHMSigned, firstName, greeting, isUpcoming, todayISO, parseDate, toISODate, addDays, startOfWeek, MONTHS, MONTHS_SHORT, DAYS, DAYS_SHORT } from '../utils/format';
 import { useMyWorkday } from '../hooks/useMyWorkday';
 import { clockEvent, emitClockChange, madridTime } from '@shared/services/timeTracking.js';
 import { toUserMessage } from '@shared/utils/errors.js';
@@ -134,7 +134,7 @@ export default function DashboardScreen() {
   const hours = hourStats(hourCompensations.filter((h) => String(h.employeeId) === String(user?.id)));
   const myReservations = reservations.filter((r) => r.employeeId === user?.id && r.status !== 'cancelled' && r.status !== 'rejected');
   const allUpcoming = myReservations
-    .filter((r) => r.date >= today)
+    .filter((r) => isUpcoming(r))
     .sort((a, b) => (a.date + a.timeStart).localeCompare(b.date + b.timeStart));
   const upcoming = allUpcoming.slice(0, 3);
   const latestNews = useMemo(() => news

@@ -1,0 +1,116 @@
+/* «Accesibilidad» in Ajustes (src/utils/accessibility.js) and the system's own preferences.
+   Imported last: these win over the rest of the materials. */
+
+/* Text size. The app's sizes are in px, so the text containers are zoomed (.ui-zoom): everything
+   in them grows together and nothing is cut. The bars around the page keep their size. */
+html[data-text-size='large'] { --ui-zoom: 1.1; }
+html[data-text-size='xlarge'] { --ui-zoom: 1.2; }
+html[data-text-size] .ui-zoom { zoom: var(--ui-zoom, 1); }
+
+/* More contrast: solid surfaces instead of glass, no photograph behind, stronger text and edges.
+   Written on the tokens, so every component follows without knowing about it. */
+@mixin contrast-light {
+  --text: #05070C !important;
+  --text-sec: #1C2330 !important;
+  --text-mut: #2C3545 !important;
+  --accent: #1E45C9 !important;
+  --accent-rgb: 30, 69, 201 !important;
+  --danger: #B4123A !important;
+  --warning: #8F3F06 !important;
+  --success: #04603F !important;
+  --info: #075985 !important;
+  --border: rgba(17, 20, 29, 0.5) !important;
+  --border-rgb: 92, 100, 118 !important;
+  --lg-fill: #FFFFFF !important;
+  --lg-fill-hover: #EEF1F7 !important;
+  --lg-chrome: #FFFFFF !important;
+  --lg-popover: #FFFFFF !important;
+  --lg-dock: #FFFFFF !important;
+  --lg-well: #F1F3F8 !important;
+  --lg-edge: rgba(17, 20, 29, 0.5) !important;
+  --lg-edge-top: rgba(17, 20, 29, 0.5) !important;
+  --lg-edge-bottom: rgba(17, 20, 29, 0.5) !important;
+}
+
+@mixin contrast-dark {
+  --text: #FFFFFF !important;
+  --text-sec: #E9ECF2 !important;
+  --text-mut: #D5DAE3 !important;
+  --accent: #A9C3FF !important;
+  --accent-rgb: 169, 195, 255 !important;
+  --danger: #FB7185 !important;
+  --warning: #FFCB6B !important;
+  --success: #5FE3B2 !important;
+  --info: #7FEBE2 !important;
+  --border: rgba(255, 255, 255, 0.5) !important;
+  --border-rgb: 160, 168, 186 !important;
+  --lg-fill: #121217 !important;
+  --lg-fill-hover: #22222A !important;
+  --lg-chrome: #121217 !important;
+  --lg-popover: #17171C !important;
+  --lg-dock: #121217 !important;
+  --lg-well: #1D1D24 !important;
+  --lg-edge: rgba(255, 255, 255, 0.5) !important;
+  --lg-edge-top: rgba(255, 255, 255, 0.5) !important;
+  --lg-edge-bottom: rgba(255, 255, 255, 0.5) !important;
+}
+
+@mixin contrast-common {
+  --lg-sheen: linear-gradient(transparent, transparent) !important;
+  --lg-blur: none !important;
+  --lg-card-blur: none !important;
+  --glass-bg: var(--lg-chrome) !important;
+  --glass-card: var(--lg-fill) !important;
+  --glass-card-hover: var(--lg-fill-hover) !important;
+  --glass-surface: var(--lg-fill) !important;
+  --glass-input: var(--lg-well) !important;
+  --input: var(--lg-well) !important;
+  --viewport-wallpaper: linear-gradient(var(--bg), var(--bg)) !important;
+}
+
+@mixin contrast-root {
+  [data-wallpaper] { visibility: hidden; }
+
+  :focus-visible:not(main) {
+    outline: 3px solid var(--accent) !important;
+    outline-offset: 2px;
+  }
+}
+
+html[data-contrast='more'] {
+  &, :is(.app-shell, .glass-scope) { @include contrast-light; @include contrast-common; }
+  &[data-theme='dark'], &[data-theme='dark'] :is(.app-shell, .glass-scope) { @include contrast-dark; }
+  @include contrast-root;
+}
+
+@media (prefers-contrast: more) {
+  html {
+    &, :is(.app-shell, .glass-scope) { @include contrast-light; @include contrast-common; }
+    &[data-theme='dark'], &[data-theme='dark'] :is(.app-shell, .glass-scope) { @include contrast-dark; }
+    @include contrast-root;
+  }
+}
+
+/* Windows' high contrast paints its own colours and drops shadows: focus rings need an outline */
+@media (forced-colors: active) {
+  :focus-visible:not(main) { outline: 2px solid Highlight !important; outline-offset: 2px; }
+}
+
+/* «Reducir animaciones»: the same as the system's preference (global.scss) */
+html[data-motion='reduce'] {
+  scroll-behavior: auto;
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  &::view-transition-new(root) { animation: theme-fade 180ms ease-out; }
+  &::view-transition-old(root) { animation: none; }
+}
+
+/* The page itself takes focus (skip link, a section change); it is not a control, so no ring */
+main:focus-visible { outline: none; box-shadow: none; }

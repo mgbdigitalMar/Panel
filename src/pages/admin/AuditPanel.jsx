@@ -9,6 +9,8 @@ import {
   fetchAuditLog, auditChangeLines, auditTitle, AUDIT_ENTITIES, AUDIT_ACTIONS, AUDIT_PAGE_SIZE,
 } from '../../../shared/services/hrAudit.js';
 import { supabase } from '../../utils/supabase';
+import { downloadCsv } from '../../utils/csv';
+import { todayKey } from '../../utils/format';
 import styles from './AdminHr.module.scss';
 
 const ACTION_TONE = { insert: 'success', update: 'accent', delete: 'danger', purge: 'warning' };
@@ -56,22 +58,15 @@ export default function AuditPanel({ touch, employees }) {
 
   // What is on screen, as a CSV for an inspection or a report (semicolons, UTF-8 BOM, like the rest)
   const exportCsv = () => {
-    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [
-      ['Fecha', 'Acción', 'Elemento', 'Realizado por', 'Persona afectada', 'Cambios'].join(';'),
-      ...rows.map((r) => [
-        q(new Date(r.occurred_at).toLocaleString('es-ES')), q(AUDIT_ACTIONS[r.action] || r.action),
-        q(AUDIT_ENTITIES[r.entity_type] || r.entity_type), q(r.actor_name || 'Sistema'), q(r.subject_name || ''),
-        q(auditChangeLines(r).map(lineText).join(' | ')),
-      ].join(';')),
-    ];
-    const blob = new Blob([`﻿${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `historial-rrhh-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      `historial-rrhh-${todayKey()}.csv`,
+      ['Fecha', 'Acción', 'Elemento', 'Realizado por', 'Persona afectada', 'Cambios'],
+      rows.map((r) => [
+        new Date(r.occurred_at).toLocaleString('es-ES'), AUDIT_ACTIONS[r.action] || r.action,
+        AUDIT_ENTITIES[r.entity_type] || r.entity_type, r.actor_name || 'Sistema', r.subject_name || '',
+        auditChangeLines(r).map(lineText).join(' | '),
+      ]),
+    );
   };
 
   const sub = state === 'loading' ? 'Cargando…'

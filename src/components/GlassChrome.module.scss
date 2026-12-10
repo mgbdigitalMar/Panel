@@ -71,7 +71,7 @@
   }
 
   /* Laptops and small desktops: both ends keep their full width and the search capsule takes what is left */
-  @media (min-width: 1367px) and (max-width: 1439px) {
+  @media (min-width: 1367px) and (max-width: 1679px) {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 12px;
   }
@@ -267,7 +267,7 @@
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--danger);
+  background: var(--badge);
   color: #FFFFFF;
   font-size: 10.5px;
   font-weight: 700;
@@ -295,6 +295,9 @@
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+
+  svg { flex: none; }
 
   @media (max-width: 1200px) { display: none; }
 }
@@ -593,7 +596,7 @@
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--danger);
+  background: var(--badge);
   color: #FFFFFF;
   font-size: 9.5px;
   font-weight: 700;
@@ -716,6 +719,9 @@
   box-shadow: var(--shadow-cta);
   cursor: pointer;
   transition: box-shadow 0.18s var(--ease-out), transform 0.15s var(--ease-out), filter 0.15s;
+  flex-shrink: 0;
+
+  svg { flex: none; }
 
   &:active { transform: scale(0.97); }
 
@@ -917,13 +923,69 @@
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--danger);
+  background: var(--badge);
   color: #FFFFFF;
   font-size: 10px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 2px var(--lg-popover, var(--bg));
 }
+
+/* The wide rail: the name beside each icon */
+.railLabel { display: none; }
+
+.railOpen {
+  align-items: stretch;
+  width: 232px;
+  padding: 12px;
+  border-radius: 30px;
+
+  .railItem {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 0 14px;
+    border-radius: var(--radius-full);
+    text-align: left;
+
+    > svg { flex: none; }
+
+    &:active { transform: scale(0.98); }
+  }
+
+  .railDisc { inset: 1px 0; border-radius: var(--radius-full); }
+
+  .railLabel {
+    position: relative;
+    z-index: 1;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    animation: rail-label-in 0.2s var(--ease-out) both;
+  }
+
+  /* Room for the count, which here sits at the end of the row */
+  .railItem:has(.railBadge) { padding-right: 42px; }
+
+  .railBadge {
+    top: 50%;
+    right: 12px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
+    transform: translateY(-50%);
+    box-shadow: none;
+  }
+}
+
+@keyframes rail-label-in { from { opacity: 0; transform: translateX(-6px); } }
 
 /* Name of a rail item, beside it on hover and keyboard focus */
 .railTip {

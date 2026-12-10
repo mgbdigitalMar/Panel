@@ -249,6 +249,14 @@
   align-items: center;
 }
 
+/* The fields of a form, one under the other */
+.fields {
+  display: grid;
+  gap: 16px;
+
+  > * { margin-block: 0; }
+}
+
 .modalGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;

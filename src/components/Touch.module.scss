@@ -240,7 +240,7 @@
   @container (max-width: 320px) { padding-inline: 12px; }
 
   /* Sentence case like the desktop stat strip: tracked capitals cut "Pendientes" on a phone */
-  dt {
+  .ledgerLabel {
     font-size: 12px;
     font-weight: 600;
     color: var(--text-sec);
@@ -250,9 +250,8 @@
     max-width: 100%;
   }
 
-  dd {
+  .ledgerValue {
     @include tones;
-    margin: 0;
     font-family: var(--font-heading);
     font-size: 24px;
     font-weight: 600;
@@ -449,7 +448,7 @@ button.ledgerCell {
   display: grid;
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--danger);
+  background: var(--badge);
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 700;
@@ -766,7 +765,7 @@ button.ledgerCell {
   gap: 12px;
   padding: 0 6px 10px;
 
-  h3 {
+  h2 {
     margin: 0;
     font-size: 12px;
     font-weight: 700;

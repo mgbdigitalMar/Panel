@@ -63,10 +63,14 @@ export async function updateDocumentStatus(supabase, id, status) {
 
 /** `fileRef` is the stored reference of the row (its signed fileUrl also works). */
 export async function deleteDocument(supabase, id, fileRef) {
-  await removeStorageFile(supabase, fileRef);
   const { error } = await supabase.from('documents').delete().eq('id', id);
-  if (error) console.error('deleteDocument:', error);
-  return { error };
+  if (error) {
+    console.error('deleteDocument:', error);
+    return { error };
+  }
+  // The file goes last: a delete that fails must not leave the row pointing at a file that is gone
+  await removeStorageFile(supabase, fileRef);
+  return { error: null };
 }
 
 /**

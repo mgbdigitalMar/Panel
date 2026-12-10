@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence, useReducedMotion, useMotionValue, useTransform, animate } from 'motion/react';
+import { motion, AnimatePresence, useMotionValue, useTransform, animate } from 'motion/react';
+import { useReducedMotion } from '../motion/useReducedMotion';
 import clsx from 'clsx';
 import {
   Search, UserRound, SlidersHorizontal, LogOut, Clock, LayoutGrid, Plus, Calendar, Inbox,
-  Timer, ChevronDown, Home, CalendarDays,
+  Timer, ChevronDown, Home, CalendarDays, PanelLeftOpen, PanelLeftClose,
 } from 'lucide-react';
 import logoIcon from '../assets/logos/logo-icon-186.png';
 import logoColor from '../assets/logos/logo-color-90.png';
@@ -280,8 +281,9 @@ function ProfileMenu({ avatar, user, workday, upcomingCount, openRequests, onNav
  * on top goes home; each section is an icon with its name in a tooltip (and for screen readers);
  * the open one is a lit disc. Pending counts ride on the icon. At the foot: Administración (admins),
  * Ajustes and Cerrar sesión. The keyboard shortcuts stay on «?» and in the search.
+ * `open`: wide, with the name beside each icon (Layout remembers the choice).
  */
-export function GlassRail({ items, page, badges, onNavigate, onLogout }) {
+export function GlassRail({ items, page, badges, onNavigate, onLogout, open = false, onToggle }) {
   const main = items.filter((i) => i.id !== 'admin');
   const foot = [
     ...items.filter((i) => i.id === 'admin'),
@@ -305,14 +307,15 @@ export function GlassRail({ items, page, badges, onNavigate, onLogout }) {
           )}
           <Icon size={19} aria-hidden="true" />
           {badge > 0 && <span className={styles.railBadge} aria-hidden="true">{badge > 9 ? '9+' : badge}</span>}
-          <span className={styles.railTip} aria-hidden="true">{item.label}</span>
+          <span className={styles.railLabel} aria-hidden="true">{item.label}</span>
+          {!open && <span className={styles.railTip} aria-hidden="true">{item.label}</span>}
         </button>
       </li>
     );
   };
 
   return (
-    <nav className={styles.rail} data-liquid aria-label="Navegación principal">
+    <nav className={clsx(styles.rail, open && styles.railOpen)} data-liquid aria-label="Navegación principal">
       <button type="button" className={styles.railBrand} onClick={() => onNavigate('dashboard')} aria-label="Margube, ir al inicio">
         <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d={LEAF_PATH} />
@@ -323,9 +326,18 @@ export function GlassRail({ items, page, badges, onNavigate, onLogout }) {
       <ul className={clsx(styles.railList, styles.railFoot)}>
         {foot.map(renderItem)}
         <li>
+          <button type="button" className={styles.railItem} onClick={onToggle} aria-expanded={open}
+            aria-label={open ? 'Ocultar los nombres del menú' : 'Mostrar los nombres del menú'}>
+            {open ? <PanelLeftClose size={19} aria-hidden="true" /> : <PanelLeftOpen size={19} aria-hidden="true" />}
+            <span className={styles.railLabel} aria-hidden="true">Ocultar nombres</span>
+            {!open && <span className={styles.railTip} aria-hidden="true">Mostrar nombres</span>}
+          </button>
+        </li>
+        <li>
           <button type="button" className={clsx(styles.railItem, styles.railLogout)} onClick={onLogout} aria-label="Cerrar sesión">
             <LogOut size={19} aria-hidden="true" />
-            <span className={styles.railTip} aria-hidden="true">Cerrar sesión</span>
+            <span className={styles.railLabel} aria-hidden="true">Cerrar sesión</span>
+            {!open && <span className={styles.railTip} aria-hidden="true">Cerrar sesión</span>}
           </button>
         </li>
       </ul>

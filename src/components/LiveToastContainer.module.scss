@@ -1,7 +1,36 @@
 @use '../styles/patterns' as p;
 
+.stack {
+  position: fixed;
+  right: max(24px, env(safe-area-inset-right));
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: calc(100vw - 48px);
+  pointer-events: none;
+}
+
 .toast {
   @include p.glass-chrome;
+  /* Over whatever the page has there: the menus' denser glass keeps the message readable */
+  background: var(--lg-sheen), var(--lg-popover, var(--card));
+  --tone-rgb: var(--accent-rgb);
+  --tone: var(--accent);
+
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(380px, calc(100vw - 48px));
+  padding: 10px 8px 10px 10px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  pointer-events: all;
+
+  &[data-tone='success'] { --tone-rgb: var(--success-rgb); --tone: var(--success); }
+  &[data-tone='danger'] { --tone-rgb: var(--danger-rgb); --tone: var(--danger); }
+  &[data-tone='warning'] { --tone-rgb: var(--warning-rgb); --tone: var(--warning); }
 
   @media (prefers-reduced-transparency: reduce) {
     background: var(--card);
@@ -9,3 +38,62 @@
     backdrop-filter: none !important;
   }
 }
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: rgba(var(--tone-rgb), 0.14);
+  color: var(--tone);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-sec);
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover { background: rgba(var(--text-rgb), 0.08); color: var(--text); }
+  }
+}
+
+/* A thin line along the bottom that runs out with the toast's time */
+.time {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--tone);
+  opacity: 0.7;
+  transform-origin: left;
+  animation: toast-time linear both;
+
+  .toast:is(:hover, :focus-within) & { animation-play-state: paused; }
+
+  @media (prefers-reduced-motion: reduce) { display: none; }
+  :global(html[data-motion='reduce']) & { display: none; }
+}
+
+@keyframes toast-time { to { transform: scaleX(0); } }

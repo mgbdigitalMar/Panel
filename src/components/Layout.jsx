@@ -2,7 +2,8 @@ import { useAssistant } from '../context/AssistantContext';
 import { useState, useRef, useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
 import { useAuth, useTheme, useNotifs, useDocuments, useRequests, useReservations, useHours, usePersonalDays, useDataSync } from '../context';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
+import { useReducedMotion } from '../motion/useReducedMotion';
 import clsx from 'clsx';
 import {
   LayoutDashboard, Calendar, Inbox, Newspaper, Bell, UsersRound, Timer, AlertTriangle, UserRound, SlidersHorizontal, LayoutGrid, ShieldCheck, MessageSquareText, Clock
@@ -15,7 +16,8 @@ import { NotificationsDropdown } from './NotificationsDropdown';
 import { LiveToastContainer } from './LiveToastContainer';
 import { ConnectionStatus } from './ConnectionStatus';
 import { IdleWarning } from './IdleWarning';
-import { todayKey } from '../utils/format';
+import { ErrorBoundary } from './ErrorBoundary';
+import { capitalize, isUpcoming } from '../utils/format';
 import { useMyWorkday } from '../hooks/useMyWorkday';
 import { supabase } from '../utils/supabase';
 import { clockEvent, emitClockChange, madridTime } from '../../shared/services/timeTracking.js';
@@ -105,6 +107,13 @@ function useClock() {
   return time;
 }
 
+const RAIL_KEY = 'margube-rail';
+function railStartsOpen() {
+  let saved = null;
+  try { saved = localStorage.getItem(RAIL_KEY); } catch { /* private mode */ }
+  return saved ? saved === 'open' : window.matchMedia('(min-width: 1600px)').matches;
+}
+
 /* Profile ring: the workday traced around the avatar, on the same leaf outline
    as the avatars (--shape-leaf: 60% 12% 60% 12%). */
 function leafOutline(size, inset) {
@@ -157,8 +166,8 @@ export default function Layout({ children }) {
   const navigate = useNavigate();
   const { openAssistant } = useAssistant();
   const location = useLocation();
-  const page = location.pathname.replace('/', '') || 'dashboard';
-  const { liveNotifs = [], notifications = [], unreadCount = 0, notifHasMore, loadMoreNotifications, markNotifRead, markAllNotifsRead, announce } = useNotifs();
+  const page = location.pathname.replace(/^\/+|\/+$/g, '') || 'dashboard';
+  const { liveNotifs = [], notifications = [], unreadCount = 0, notifHasMore, loadMoreNotifications, markNotifRead, markAllNotifsRead, announce, dismissNotif } = useNotifs();
   const { onboardingDocUrl } = useDocuments();
   const { requests = [] } = useRequests();
   const { reservations = [] } = useReservations();
@@ -200,7 +209,6 @@ export default function Layout({ children }) {
   // Today from the real clock events: the avatar ring and the header's workday figure
   const workday = useMyWorkday();
   const clockStr = now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-  const today = todayKey(now);
   const isDark = theme === 'dark';
 
   // Nav badges: like reservations, an employee only counts their own requests and personal days
@@ -220,9 +228,9 @@ export default function Layout({ children }) {
   /* The signed-in person's own numbers (profile block) */
   const myUpcoming = useMemo(() =>
     reservations
-      .filter(r => r.employeeId === user?.id && r.date >= today && r.status !== 'rejected' && r.status !== 'cancelled')
+      .filter(r => r.employeeId === user?.id && isUpcoming(r, now) && r.status !== 'rejected' && r.status !== 'cancelled')
       .sort((a, b) => (a.date + (a.timeStart || '')).localeCompare(b.date + (b.timeStart || ''))),
-  [reservations, user?.id, today]);
+  [reservations, user?.id, now]);
 
   const myOpenRequests = useMemo(() =>
     requests.filter(r => r.employeeId === user?.id && r.status === 'pending').length
@@ -230,6 +238,14 @@ export default function Layout({ children }) {
   [requests, personalDays, user?.id]);
 
   const [notiMenu, setNotiMenu] = useState(false);
+
+  // The rail with the names of the sections: open from the start on wide screens, then as the
+  // person leaves it. `moved`: they just changed it, so the page glides.
+  const [rail, setRail] = useState(() => ({ open: railStartsOpen(), moved: false }));
+  const toggleRail = useCallback(() => setRail(({ open }) => {
+    try { localStorage.setItem(RAIL_KEY, open ? 'closed' : 'open'); } catch { /* only for this visit */ }
+    return { open: !open, moved: true };
+  }), []);
 
   const [policyRead, setPolicyRead] = useState(false);
   const [policyTimer, setPolicyTimer] = useState(5);
@@ -369,7 +385,19 @@ export default function Layout({ children }) {
   const scrollToTop = useCallback(() => {
     panelRef.current?.scrollTo(0, 0);
     window.scrollTo(0, 0);
+    // What had the focus left with the old page: the new one takes it, so the keyboard and screen
+    // readers carry on from there instead of from the top of the window
+    if (!document.activeElement || document.activeElement === document.body) panelRef.current?.focus({ preventScroll: true });
   }, []);
+
+  // A section change is said to screen readers: nothing else tells them the page is another one
+  const [announcedPage, setAnnouncedPage] = useState('');
+  const announcedRef = useRef(page);
+  useEffect(() => {
+    if (announcedRef.current === page) return;
+    announcedRef.current = page;
+    setAnnouncedPage(docTitle || '');
+  }, [page, docTitle]);
 
   // Notifications bell + dropdown, in the top bar
   const bellNode = (
@@ -413,7 +441,7 @@ export default function Layout({ children }) {
   );
 
   return (
-    <div className={clsx(styles.layout, 'app-shell')}>
+    <div className={clsx(styles.layout, 'app-shell', rail.open && styles.railOpen, rail.moved && styles.railMoved)}>
       {/* The wallpaper the panels frost over */}
       <Wallpaper />
 
@@ -424,6 +452,8 @@ export default function Layout({ children }) {
         badges={navBadges}
         onNavigate={handleNavigate}
         onLogout={() => logout()}
+        open={rail.open}
+        onToggle={toggleRail}
       />
 
       <div className={styles.main}>
@@ -452,7 +482,7 @@ export default function Layout({ children }) {
           <TopProgress active={loadingData} />
         </GlassHeader>
 
-        <main ref={panelRef} className={styles.panel} id="main-content" role="main" aria-busy={loadingData}>
+        <main ref={panelRef} className={styles.panel} id="main-content" tabIndex={-1} role="main" aria-busy={loadingData}>
           {/* Changing section, as in the app's dock: the new section fades in while travelling
               TAB_SHIFT px from the side of its tab (a tab to the right comes in from the right) and
               the old one leaves towards its own side, so the content follows the dock's lens.
@@ -461,7 +491,7 @@ export default function Layout({ children }) {
           <AnimatePresence mode="wait" initial={false} custom={sectionMotion} onExitComplete={scrollToTop}>
             <motion.div
               key={page}
-              className={clsx(styles.panelInner, 'reference-motion')}
+              className={clsx(styles.panelInner, 'reference-motion', 'ui-zoom')}
               custom={sectionMotion}
               variants={SECTION_SHIFT}
               initial="enter"
@@ -473,7 +503,7 @@ export default function Layout({ children }) {
                   {/* The section's mark beside today's date, as on every page (a masthead on phones and tablets) */}
                   <p className={styles.introEyebrow}>
                     {meta.icon && <span className={styles.introMark} aria-hidden="true"><meta.icon size={15} /></span>}
-                    <span>{meta.kicker ? `${meta.kicker} · ` : ''}{now.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+                    <span>{meta.kicker ? `${meta.kicker} · ` : ''}{capitalize(now.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }))}</span>
                   </p>
                   <h1 className={styles.pageTitle}>{meta.title}</h1>
                   <p className={styles.pageDesc}>{meta.desc}</p>
@@ -490,9 +520,11 @@ export default function Layout({ children }) {
                 </div>
               )}
               {loadingData ? <PageLoader /> : (
-                <Suspense fallback={<PageLoader />}>
-                  {children}
-                </Suspense>
+                <ErrorBoundary resetKey={page}>
+                  <Suspense fallback={<PageLoader />}>
+                    {children}
+                  </Suspense>
+                </ErrorBoundary>
               )}
             </motion.div>
           </AnimatePresence>
@@ -508,7 +540,9 @@ export default function Layout({ children }) {
         onReselect={scrollToTop}
       />
 
-      <LiveToastContainer liveNotifs={liveNotifs} />
+      <p className="sr-only" role="status">{announcedPage}</p>
+
+      <LiveToastContainer liveNotifs={liveNotifs} onDismiss={dismissNotif} />
 
       {cmdMounted && (
         <Suspense fallback={null}>

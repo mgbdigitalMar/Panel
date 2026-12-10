@@ -7,6 +7,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import clsx from 'clsx';
 import styles from './HorasPage.module.scss';
 import { todayKey } from '../utils/format';
+import { downloadCsv } from '../utils/csv';
+import { useSaveDraft, useStoredDraft } from '../hooks/useDraft';
 import { useTouch } from '../components/Touch';
 import { HorasTouchHeader, HorasTouchRecords, HorasTouchTeam } from './HorasTouch';
 import { HorasDeskHeader, HorasStatement } from './HorasDesk';
@@ -14,29 +16,19 @@ import { HorasDeskHeader, HorasStatement } from './HorasDesk';
 function exportToCSV(rows, filename) {
   const typeLabel = t => t === 'ya' ? 'Inmediata' : t === 'bolsa' ? 'Bolsa' : 'Debo';
   const headers = ['Fecha', 'Motivo', 'Horas', 'Tipo', 'Estado', 'Fecha solicitud'];
-  const lines = [
-    headers.join(';'),
-    ...rows.map(r => [
+  downloadCsv(filename, headers, rows.map(r => [
       r.date,
-      `"${(r.reason || '').replace(/"/g, '""')}"`,
+      r.reason || '',
       String(r.hours).replace('.', ','),
       typeLabel(r.type),
       r.status === 'approved' ? 'Aprobada' : r.status === 'rejected' ? 'Rechazada' : 'Pendiente',
       new Date(r.createdAt).toLocaleDateString('es-ES'),
-    ].join(';')),
-  ];
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
+    ]));
 }
 
 function exportAllUsersCSV(stats) {
   const headers = ['Empleado', 'Departamento', 'En Bolsa (A favor)', 'Pendiente', 'Debo (Deuda)', 'Compensado (Ya)', 'Balance Neto'];
-  const lines = [
-    headers.join(';'),
-    ...stats.map(s => [
+  downloadCsv(`tiempo-a-compensar-usuarios-${todayKey()}.csv`, headers, stats.map(s => [
       s.employee.name,
       s.employee.dept || 'Sin departamento',
       String(s.bolsa).replace('.', ','),
@@ -44,13 +36,7 @@ function exportAllUsersCSV(stats) {
       String(s.debe).replace('.', ','),
       String(s.ya).replace('.', ','),
       String(s.balance).replace('.', ',')
-    ].join(';')),
-  ];
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `tiempo-a-compensar-usuarios-${new Date().toISOString().slice(0,10)}.csv`;
-  a.click();
+    ]));
 }
 
 const MODE_CONFIG = {
@@ -107,8 +93,11 @@ export default function HorasPage() {
       setSearchParams({}, { replace: true });
     }
   }, [searchParams, setSearchParams]);
-  const [mode, setMode] = useState('ya');
-  const [form, setForm] = useState({ date: '', reason: '', hours: '' });
+  // The form as it was left, if the session closed or the page was left half-way
+  const draft = useStoredDraft('horas');
+  const [mode, setMode] = useState(draft?.mode || 'ya');
+  const [form, setForm] = useState(draft?.form || { date: '', reason: '', hours: '' });
+  useSaveDraft('horas', Object.values(form).some(Boolean) ? { mode, form } : null);
   const [loading, setLoading]   = useState(false);
   const [success, setSuccess]   = useState('');
   const [saveError, setSaveError] = useState('');
@@ -236,7 +225,7 @@ export default function HorasPage() {
   // Computers have no "nueva" screen: the form lives in the statement's side column
   const view = !touch && tab === 'nueva' ? 'bolsa' : tab;
   const onComposerFocused = useCallback(() => setTab('bolsa'), []);
-  const exportMine = () => exportToCSV(allRows, `horas-${new Date().toISOString().slice(0,10)}.csv`);
+  const exportMine = () => exportToCSV(allRows, `horas-${todayKey()}.csv`);
 
   return (
     <div className={styles.container}>

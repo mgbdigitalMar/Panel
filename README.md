@@ -8,6 +8,10 @@ En Ajustes (Más → Preferencias en la app), Liquid Glass permite elegir Sin ef
 
 Para abrir la web sin las barras de Safari: Compartir → Añadir a pantalla de inicio y abrir Margube desde su icono. El fondo ocupa la pantalla; los controles respetan la cámara y el indicador de inicio. Safari conserva sus barras cuando se visita desde una pestaña. Los cambios de la app requieren distribuir una nueva compilación o actualización compatible.
 
+## Accesibilidad
+
+En Ajustes → Accesibilidad cada persona elige el tamaño del texto, más contraste y menos animaciones. Se guarda en su dispositivo (`margube-accessibility`) y se aplica antes de pintar la página. La web también respeta las preferencias del sistema (`prefers-contrast`, `prefers-reduced-motion`, `prefers-reduced-transparency`). Los estilos están en `src/styles/_accessibility.scss`; para saber si hay que reducir el movimiento, usa `src/motion/useReducedMotion.js`.
+
 ## Asistente de trámites
 
 La web y la app incluyen un globo con la hoja de Margube abajo a la derecha, sobre el dock en móvil. Abre una mini ventana de chat en esa misma esquina, conservando Liquid Glass y el fondo de oficina. El chat permanece al cerrar la ventana y al navegar; se borra al cerrar sesión o iniciar una nueva conversación. El asistente no aparece en el menú lateral; `/assistant` conserva el acceso desde enlaces antiguos.

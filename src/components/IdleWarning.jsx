@@ -1,4 +1,5 @@
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
+import { useReducedMotion } from '../motion/useReducedMotion';
 import { TimerReset } from 'lucide-react';
 import { useIdle } from '../context';
 import { Portal } from './ui';

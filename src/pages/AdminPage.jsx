@@ -8,6 +8,8 @@ import { fetchPolicySignatures, latestSignatureByUser, policyStatus, formatSigne
 import styles from './AdminPage.module.scss';
 import clsx from 'clsx';
 import { supabase } from '../utils/supabase';
+import { downloadCsv } from '../utils/csv';
+import { todayKey } from '../utils/format';
 import { createEmployeeAccount, setEmployeePassword } from '../../shared/services/auth.js';
 import { mapProfile, saveDni } from '../../shared/services/profiles.js';
 import { TELEWORK_WEEKDAYS, teleworkScheduleUpdate, formatTeleworkDays, localISODate } from '../../shared/services/workMode.js';
@@ -75,27 +77,23 @@ export default function AdminPage() {
 
   const exportHoursCSV = (rows) => {
     const headers = ['Empleado', 'Fecha', 'Motivo', 'Horas', 'Estado', 'Revisado por', 'Fecha solicitud'];
-    const lines = [
-      headers.join(';'),
-      ...rows.map(h => {
+    downloadCsv(
+      `bolsa-horas-admin-${todayKey()}.csv`,
+      headers,
+      rows.map(h => {
         const emp = employees.find(e => String(e.id) === String(h.employeeId));
         const empName = h.employeeName || emp?.name || 'Empleado';
         return [
           empName,
           h.date,
-          `"${(h.reason || '').replace(/"/g, '""')}"`,
+          h.reason || '',
           String(h.hours).replace('.', ','),
           h.status === 'approved' ? 'Aprobada' : h.status === 'rejected' ? 'Rechazada' : 'Pendiente',
           h.reviewerName || '—',
           h.createdAt ? new Date(h.createdAt).toLocaleDateString('es-ES') : '—',
-        ].join(';');
+        ];
       }),
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url;
-    a.download = `bolsa-horas-admin-${new Date().toISOString().slice(0,10)}.csv`;
-    a.click(); URL.revokeObjectURL(url);
+    );
   };
   
   const [tab, setTab]             = useState('employees');
@@ -367,24 +365,19 @@ export default function AdminPage() {
 
   const POLICY_LABEL = { signed: 'Firmadas', manual: 'Aceptadas sin firma', pending: 'Firma pendiente' };
   const exportSignaturesCSV = () => {
-    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const headers = ['Empleado', 'Email', 'Departamento', 'Estado', 'Nombre firmado', 'Fecha y hora de la firma', 'Documento', 'Dispositivo'];
-    const lines = [
-      headers.join(';'),
-      ...employees.map(e => {
+    downloadCsv(
+      `firmas-normas-internas-${todayKey()}.csv`,
+      headers,
+      employees.map(e => {
         const sig = lastSignature[e.id];
         return [
-          q(e.name), q(e.email), q(e.dept), q(POLICY_LABEL[policyStatus(e, sig)]),
-          q(sig?.signerName || ''), q(sig ? formatSignedAt(sig.signedAt) : ''),
-          q(sig?.documentTitle || ''), q(sig ? (PLATFORM_LABELS[sig.platform] || sig.platform || '') : ''),
-        ].join(';');
+          e.name, e.email, e.dept, POLICY_LABEL[policyStatus(e, sig)],
+          sig?.signerName || '', sig ? formatSignedAt(sig.signedAt) : '',
+          sig?.documentTitle || '', sig ? (PLATFORM_LABELS[sig.platform] || sig.platform || '') : '',
+        ];
       }),
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url;
-    a.download = `firmas-normas-internas-${new Date().toISOString().slice(0,10)}.csv`;
-    a.click(); URL.revokeObjectURL(url);
+    );
   };
 
   const handleEdit = emp => {

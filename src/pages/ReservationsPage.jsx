@@ -7,6 +7,9 @@ import ReservationsTouch from './ReservationsTouch';
 import ReservationsDesk from './ReservationsDesk';
 import { X } from 'lucide-react';
 import { downloadReservationIcs } from '../utils/ics';
+import { downloadCsv } from '../utils/csv';
+import { useSaveDraft, useStoredDraft } from '../hooks/useDraft';
+import { DraftNote } from '../components/DraftNote';
 import { fmtDayShort, todayKey } from '../utils/format';
 import styles from './ReservationsPage.module.scss';
 import clsx from 'clsx';
@@ -31,6 +34,8 @@ function useBusyUntil(reservations) {
     .pop() || null;
 }
 
+const EMPTY_FORM = { type: 'room', resourceId: '', date: '', timeStart: '', timeEnd: '', purpose: '' };
+
 export default function ReservationsPage() {
   const { user } = useAuth();
   const { reservations, rooms: allRooms, vehicles: allVehicles, createReservation, updateReservationStatus, deleteReservation } = useReservations();
@@ -43,19 +48,27 @@ export default function ReservationsPage() {
   const vehicles = allVehicles.filter(v => v.isActive !== false || isAdmin);
   const hiddenMark = (res) => (res.isActive === false ? ' · oculto a los empleados' : '');
 
-  const [showModal, setShowModal] = useState(false);
+  // The form as it was left, if the session closed or the page was left half-way
+  const draft = useStoredDraft('reserva');
+  const [draftNote, setDraftNote] = useState(Boolean(draft));
+  const [showModal, setShowModal] = useState(Boolean(draft?.open));
   const [loading, setLoading]   = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [itemToDelete, setItemToDelete] = useState(null);
-  const [form, setForm]         = useState({ type: 'room', resourceId: '', date: '', timeStart: '', timeEnd: '', purpose: '' });
+  const [form, setForm]         = useState({ ...EMPTY_FORM, ...draft?.form });
+  const started = form.date || form.timeStart || form.timeEnd || form.purpose;
+  useSaveDraft('reserva', started ? { open: showModal, form } : null);
+  const startOver = () => { setForm(EMPTY_FORM); setErrorMsg(''); setDraftNote(false); };
 
-  // ?nueva=1 (search, shortcuts, dashboard) opens the booking form straight away; &tipo=vehicle picks a car.
+  // ?nueva=1 (search, shortcuts, dashboard) opens the booking form straight away; &tipo=vehicle picks a car
+  // and &recurso=<id> one room or car in particular (the search).
   // ?mias=1 (phone dashboard) opens "Mis reservas".
   const [searchParams, setSearchParams] = useSearchParams();
   const [touchView] = useState(() => (searchParams.get('mias') === '1' ? 'agenda' : 'resources'));
   useEffect(() => {
     if (searchParams.get('nueva') === '1') {
-      if (searchParams.get('tipo') === 'vehicle') setForm(f => ({ ...f, type: 'vehicle', resourceId: '' }));
+      const type = searchParams.get('tipo');
+      if (type) setForm(f => ({ ...f, type: type === 'vehicle' ? 'vehicle' : 'room', resourceId: searchParams.get('recurso') || '' }));
       setShowModal(true);
       setSearchParams({}, { replace: true });
     } else if (searchParams.get('mias') === '1') {
@@ -71,9 +84,10 @@ export default function ReservationsPage() {
 
   const exportReservationsCSV = (rows) => {
     const headers = ['Recurso', 'Tipo', 'Solicitante', 'Fecha', 'Horario', 'Propósito', 'Estado'];
-    const lines = [
-      headers.join(';'),
-      ...rows.map(r => {
+    downloadCsv(
+      `reservas-${todayKey()}.csv`,
+      headers,
+      rows.map(r => {
         const typeLabel = r.type === 'vehicle' ? 'Vehículo' : 'Sala';
         const status = r.status === 'confirmed' ? 'Confirmada' : r.status === 'cancelled' ? 'Cancelada' : 'Pendiente';
         return [
@@ -82,16 +96,11 @@ export default function ReservationsPage() {
           r.employeeName || '—',
           r.date,
           `${r.timeStart}-${r.timeEnd}`,
-          `"${(r.purpose || '').replace(/"/g, '""')}"`,
+          r.purpose || '',
           status
-        ].join(';');
+        ];
       }),
-    ];
-    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url;
-    a.download = `reservas-${new Date().toISOString().slice(0,10)}.csv`;
-    a.click(); URL.revokeObjectURL(url);
+    );
   };
 
   const handleCreate = async () => {
@@ -124,7 +133,7 @@ export default function ReservationsPage() {
       setErrorMsg(result.error);
     } else {
       setShowModal(false);
-      setForm({ type: 'room', resourceId: '', date: '', timeStart: '', timeEnd: '', purpose: '' });
+      startOver();
       announce('✅', 'Reserva creada. Te avisaremos cuando se revise.');
     }
   };
@@ -195,6 +204,8 @@ export default function ReservationsPage() {
       )}
 
       <Modal open={showModal} onClose={() => setShowModal(false)} title="Nueva reserva">
+        {draftNote && <DraftNote onDiscard={startOver} />}
+        <div className={styles.fields}>
         <Select label="Tipo de recurso" value={form.type}
           onChange={v => setForm({ ...form, type: v, resourceId: '' })}
           options={[{ value: 'room', label: 'Sala de reuniones' }, { value: 'vehicle', label: 'Vehículo de empresa' }]} 
@@ -218,6 +229,7 @@ export default function ReservationsPage() {
           </div>
         )}
         <Textarea label="Propósito / motivo" value={form.purpose} onChange={v => setForm({ ...form, purpose: v })} placeholder="Describe el propósito de la reserva..." />
+        </div>
         <div className={styles.modalActions}>
           <Button variant="ghost" onClick={() => setShowModal(false)} disabled={loading}>Cancelar</Button>
           <Button onClick={handleCreate} disabled={loading}>{loading ? 'Guardando...' : 'Crear reserva'}</Button>

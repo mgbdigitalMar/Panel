@@ -5,8 +5,9 @@ import { Card, Avatar } from '../components/ui';
 import {
   Sun, Moon, Monitor, BellRing, BellOff, Volume2, VolumeX, AlarmClock,
   Palette, Check, User, Building, Wifi, ShieldCheck, Timer, KeyRound, LogOut,
+  Accessibility, Contrast, Wind,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTouch } from '../components/Touch';
 import styles from './SettingsPage.module.scss';
 import clsx from 'clsx';
@@ -17,6 +18,7 @@ import {
   enablePush, disablePush, showSystemNotification,
 } from '../services/webPush';
 import { supabase } from '../utils/supabase';
+import { TEXT_SIZES } from '../utils/accessibility';
 import {
   NOTIFICATION_CATEGORIES, allNotificationsEnabled, fetchNotificationPreferences, setAllNotificationPreferences, fetchNotificationHealth,
   setNotificationPreference,
@@ -71,7 +73,7 @@ const formatHealthTime = (iso) => (iso
   : 'Todavía no');
 
 export default function SettingsPage() {
-  const { mode, setMode, glassIntensity, setGlassIntensity } = useTheme();
+  const { mode, setMode, glassIntensity, setGlassIntensity, accessibility, setAccessibility } = useTheme();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -185,7 +187,7 @@ export default function SettingsPage() {
   const THEME_OPTIONS = [
     { id: 'light',  label: 'Claro',   icon: Sun,     desc: 'Interfaz luminosa' },
     { id: 'dark',   label: 'Oscuro',  icon: Moon,    desc: 'Interfaz oscura' },
-    { id: 'system', label: 'Sistema', icon: Monitor, desc: 'Sigue al SO' },
+    { id: 'system', label: 'Sistema', icon: Monitor, desc: 'Como tu dispositivo' },
   ];
 
   const MODE_LABEL = { Office: 'Oficina', remoto: 'Remoto', externo: 'Externo' };
@@ -210,11 +212,13 @@ export default function SettingsPage() {
 
           {/* Tema */}
           <div className={styles.field}>
-            <label className={styles.fieldLabel}>Tema de la interfaz</label>
-            <div className={styles.themeGrid}>
+            <span className={styles.fieldLabel} id="theme-label">Tema de la interfaz</span>
+            <div className={styles.themeGrid} role="group" aria-labelledby="theme-label">
               {THEME_OPTIONS.map(({ id, label, icon: Icon, desc }) => (
                 <button
                   key={id}
+                  type="button"
+                  aria-pressed={mode === id}
                   onClick={() => setMode(id)}
                   className={clsx(styles.themeCard, { [styles.themeCardActive]: mode === id })}
                 >
@@ -228,7 +232,7 @@ export default function SettingsPage() {
                   <span className={styles.themeCardLabel}>{label}</span>
                   <span className={styles.themeCardDesc}>{desc}</span>
                   {mode === id && (
-                    <span className={styles.themeCardCheck}>
+                    <span className={styles.themeCardCheck} aria-hidden="true">
                       <Check size={10} strokeWidth={3} />
                     </span>
                   )}
@@ -244,13 +248,13 @@ export default function SettingsPage() {
             <div className={styles.cardHeader}>
               <div className={clsx(styles.cardIcon, styles.iconAccent)}><Palette size={17} /></div>
               <div>
-                <h2 className={styles.cardTitle}>Liquid Glass</h2>
-                <p className={styles.cardSub}>Intensidad del cristal en toda la interfaz</p>
+                <h2 className={styles.cardTitle}>Efecto cristal</h2>
+                <p className={styles.cardSub}>Cuánto se transparentan las tarjetas y los menús</p>
               </div>
             </div>
             <div className={styles.field}>
               <IndicatorGroup>
-              <div className={styles.glassOptions} role="group" aria-label="Intensidad de Liquid Glass">
+              <div className={styles.glassOptions} role="group" aria-label="Intensidad del efecto cristal">
                 {GLASS_OPTIONS.map(({ value, label }) => (
                   <button key={value} type="button" aria-pressed={glassIntensity === value}
                     onClick={() => setGlassIntensity(value)}>
@@ -260,7 +264,61 @@ export default function SettingsPage() {
                 ))}
               </div>
               </IndicatorGroup>
-              <p className={styles.glassHint}>Se guarda en este dispositivo. Reducir transparencia del sistema tiene prioridad.</p>
+              <p className={styles.glassHint}>Se guarda en este dispositivo. Si tu dispositivo reduce la transparencia, o activas «Más contraste», las superficies serán opacas.</p>
+            </div>
+          </Card>
+        </motion.div>
+
+        {/* Accesibilidad: text size, contrast and movement (src/utils/accessibility.js) */}
+        <motion.div variants={item}>
+          <Card className={styles.card}>
+            <div className={styles.cardHeader}>
+              <div className={clsx(styles.cardIcon, styles.iconAccent)}><Accessibility size={17} aria-hidden="true" /></div>
+              <div>
+                <h2 className={styles.cardTitle}>Accesibilidad</h2>
+                <p className={styles.cardSub}>Para leer y moverte con más comodidad en este dispositivo</p>
+              </div>
+            </div>
+            <div className={styles.field}>
+              <span className={styles.fieldLabel} id="text-size-label">Tamaño del texto</span>
+              <IndicatorGroup>
+                <div className={clsx(styles.glassOptions, styles.sizeOptions)} role="group" aria-labelledby="text-size-label">
+                  {TEXT_SIZES.map(({ value, label }) => (
+                    <button key={value} type="button" data-size={value} aria-pressed={accessibility.textSize === value}
+                      onClick={() => setAccessibility({ textSize: value })}>
+                      {accessibility.textSize === value && <ActiveIndicator className={styles.glassOptionIndicator} radius={14} />}
+                      <span className={styles.sizeSample} aria-hidden="true">Aa</span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </IndicatorGroup>
+            </div>
+
+            <div className={styles.sep} />
+
+            <div className={styles.row}>
+              <div className={styles.rowInfo}>
+                <div className={clsx(styles.rowIcon, accessibility.contrast ? styles.iconSuccess : styles.iconNeutral)}><Contrast size={15} aria-hidden="true" /></div>
+                <div>
+                  <span className={styles.rowLabel}>Más contraste</span>
+                  <span className={styles.rowDesc}>Texto y bordes más marcados, sin transparencias ni foto de fondo.</span>
+                </div>
+              </div>
+              <Toggle checked={accessibility.contrast} onChange={(contrast) => setAccessibility({ contrast })} id="contrast-toggle" label="Más contraste" />
+            </div>
+
+            <div className={styles.sep} />
+
+            <div className={styles.row}>
+              <div className={styles.rowInfo}>
+                <div className={clsx(styles.rowIcon, accessibility.reduceMotion ? styles.iconSuccess : styles.iconNeutral)}><Wind size={15} aria-hidden="true" /></div>
+                <div>
+                  <span className={styles.rowLabel}>Reducir animaciones</span>
+                  <span className={styles.rowDesc}>Quita los movimientos y deja los cambios al momento.</span>
+                </div>
+              </div>
+              <Toggle checked={accessibility.reduceMotion} onChange={(reduceMotion) => setAccessibility({ reduceMotion })} id="motion-toggle" label="Reducir animaciones" />
             </div>
           </Card>
         </motion.div>
@@ -451,7 +509,7 @@ export default function SettingsPage() {
 
           <div className={styles.accountNote}>
             <Building size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-            Para modificar tu información personal, ve a la página de <strong>Perfil</strong>.
+            <span>Para cambiar tus datos, abre <Link to="/profile" className={styles.accountLink}>Mi perfil</Link>.</span>
           </div>
         </Card>
         </motion.div>

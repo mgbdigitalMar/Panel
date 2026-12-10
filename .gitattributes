@@ -1,0 +1,3 @@
+# SQL and shell scripts keep LF everywhere (the tests and Linux read them as they are)
+*.sql text eol=lf
+*.sh text eol=lf

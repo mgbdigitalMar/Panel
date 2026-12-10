@@ -1,5 +1,6 @@
 import { notificationPresentation } from '../../shared/services/notificationPresentation.js';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
+import { useReducedMotion } from '../motion/useReducedMotion';
 import clsx from 'clsx';
 import { Bell, CheckCircle, XCircle, CheckCheck, Clock, ChevronRight } from 'lucide-react';
 import { notificationWebPath } from '../../shared/config/constants.js';

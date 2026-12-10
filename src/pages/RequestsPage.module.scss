@@ -29,7 +29,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: var(--radius-full);
-  background: var(--danger);
+  background: var(--badge);
   font-size: 9px;
   font-weight: 800;
   color: #fff;
@@ -231,6 +231,14 @@
 
   .typeBtnIcon { background: var(--accent); color: var(--accent-fg); }
   .typeBtnLabel { color: var(--accent); }
+}
+
+/* The fields of a form, one under the other */
+.fields {
+  display: grid;
+  gap: 16px;
+
+  > * { margin-block: 0; }
 }
 
 .modalGrid {

@@ -9,6 +9,29 @@ import styles from '../pages/AssistantPage.module.scss';
 
 const AssistantContext = createContext(null);
 export const useAssistant = () => useContext(AssistantContext);
+/**
+ * Whether the launcher should step aside: the page is being read downwards, and the button would
+ * sit on the last rows and their actions. Scrolling up, or opening another page, brings it back.
+ */
+function useTucked(pathname) {
+  const [tucked, setTucked] = useState(false);
+  useEffect(() => {
+    setTucked(false);
+    let last = 0;
+    const onScroll = (event) => {
+      const el = event.target === document ? document.scrollingElement : event.target;
+      if (event.target !== document && el.id !== 'main-content') return;
+      const top = el.scrollTop;
+      if (Math.abs(top - last) < 12) return;
+      setTucked(top > last && top > 80);
+      last = top;
+    };
+    document.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
+  }, [pathname]);
+  return tucked;
+}
+
 const getAccessToken = async () => {
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
@@ -50,15 +73,16 @@ function Session({ children, user }) {
   const { loadingData, loadFailed } = useDataSync();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const tucked = useTucked(pathname);
   const conversation = useAssistantConversation({ context: { user, ...requestData, ...reservationData, ...dayData }, getAccessToken, loadingData, loadFailed });
   const allowed = user && user.firstLogin !== true && user.firstLogin !== 'true' && user.policyAccepted === true && !['/login', '/changePassword'].includes(pathname);
   return <AssistantContext.Provider value={{ openAssistant }}>
     {children}
     {allowed && <>
-      <button ref={launcher} type="button" className={styles.launcher} onClick={open ? close : openAssistant} aria-label={open ? 'Minimizar asistente' : 'Abrir asistente'} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? 'margube-assistant' : undefined}>
+      <button ref={launcher} type="button" className={styles.launcher} data-tucked={tucked && !open ? '' : undefined} onClick={open ? close : openAssistant} aria-label={open ? 'Minimizar asistente' : 'Abrir asistente'} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? 'margube-assistant' : undefined}>
         <svg width="34" height="34" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" aria-hidden="true"><path d="M9.5 39.5C9.5 22 14.5 10 25 9.2L39.5 8.8V24C39.5 34 33 39.5 24 39.5Z"/><path d="M10.5 38.5C12.5 31 16.5 26.8 22 24" strokeLinecap="round"/></svg>
       </button>
-      {open && <Portal><section ref={panel} id="margube-assistant" tabIndex={-1} role="dialog" aria-label="Asistente Margube" style={keyboardStyle} className={`${styles.window} glass-scope`} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
+      {open && <Portal><section ref={panel} id="margube-assistant" tabIndex={-1} role="dialog" aria-label="Asistente Margube" style={keyboardStyle} className={`${styles.window} glass-scope ui-zoom`} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
         <AssistantConversation conversation={conversation} user={user} loadingData={loadingData} loadFailed={loadFailed} onClose={close} go={path => { close(); navigate(path); }} />
       </section></Portal>}
     </>}

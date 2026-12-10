@@ -15,7 +15,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Margube · Intranet Corporativa" />
     <meta property="og:description" content="Plataforma interna para el equipo Margube." />
-    <meta property="og:image" content="/src/assets/logos/logo-color.png" />
+    <meta property="og:image" content="/logo.png" />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary" />
@@ -43,6 +43,13 @@
         document.documentElement.setAttribute('data-theme', m);
         var glass = 'normal';
         try { glass = localStorage.getItem('margube-glass-intensity') || 'normal'; } catch (e) {}
+        // «Accesibilidad» (src/utils/accessibility.js)
+        try {
+          var a = JSON.parse(localStorage.getItem('margube-accessibility') || 'null') || {};
+          if (a.textSize === 'large' || a.textSize === 'xlarge') document.documentElement.dataset.textSize = a.textSize;
+          if (a.contrast === true) document.documentElement.dataset.contrast = 'more';
+          if (a.reduceMotion === true) document.documentElement.dataset.motion = 'reduce';
+        } catch (e) {}
         document.documentElement.dataset.glassIntensity = ['off', 'soft', 'normal', 'strong'].indexOf(glass) >= 0 ? glass : 'normal';
       })();
     </script>
